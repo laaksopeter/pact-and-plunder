@@ -390,6 +390,13 @@ export function Town() {
         </>
       )}
       <label>Local tax</label>
+      {w.domains && (
+        <p>
+          Every 6s · {gain.gross} income after basic upkeep. Local services retain {gain.local}, land
+          administration costs {gain.administration} and additional army pay costs {gain.payroll}. Net +
+          {gain.gold} gold, with a minimum of 3.
+        </p>
+      )}
       <div className="row equal">
         {[8, 10, 12].map((j) => (
           <button key={j} aria-pressed={tax === j} onClick={() => cmd('tax', { j })}>

@@ -1,4 +1,5 @@
-import { realm, act, stats, preview, tick, lot, decode } from './src/world.ts'
+import { army } from './src/expansion.ts'
+import { realm, act, stats, preview, tick, lot, decode, defenders } from './src/world.ts'
 import { administration } from './src/realms.ts'
 import assert from 'node:assert/strict'
 // A solo growth playthrough. All sites and resources must be acquired through gameplay.
@@ -91,6 +92,12 @@ assert(w.time >= 5400 && w.time <= 9000)
 const p = { x: -99, z: 0 },
   plan = preview(w, 0, 'Kingdom', p)
 assert.equal(plan.reason, '')
+assert(v.gold >= plan.gold && v.gold < 40000, 'Late treasury outside the expected range')
+console.log('Before construction', w.time, 'seconds', v.gold, 'gold', plan.gold, 'Kingdom cost')
+// Attack with earned funds instead of buying the plan. Keep the two strategies independent.
+if (process.env.TARGET) {
+  tryAssault(structuredClone(w), process.env.TARGET)
+}
 const count = w.buildings.length,
   gold = v.gold,
   timber = v.wood
@@ -100,3 +107,42 @@ assert.equal(v.gold, gold - plan.gold)
 assert.equal(v.wood, timber - plan.wood)
 assert.equal(stats(w, 0).pop, start.pop)
 console.log('PASS solo kingdom', w.time, start)
+
+// Use only available build sites, actual resources and the population cap.
+function tryAssault(w, target) {
+  const v = w.v[0]
+  const f = Object.values(w.forts).find((t) => t.name.startsWith(target + ' '))
+  assert(f, 'Choose an active Riverfall capital')
+  const call = (type, extra = {}) => act(w, 0, { type, ...extra })
+  const soldiers = () => w.units.filter((u) => u.owner === 0 && u.hp > 0).length
+  const report = () =>
+    console.log([w.time, v.gold, army(w, 0).cap, soldiers(), f.name, defenders(f), f.hp, f.status, recruits])
+  let recruits = 0
+  report()
+  for (const b of w.buildings.filter((b) => b.kind === 'Barracks'))
+    for (let i = 0; i < 2; i++) call('barracks', { x: b.x, z: b.z })
+  for (let x = -147; x <= -84 && army(w, 0).cap < 114; x += 3)
+    for (let z = -48; z <= 48 && army(w, 0).cap < 114; z += 3) {
+      const p = { x, z }
+      if (preview(w, 0, 'Barracks', p).reason) continue
+      call('build', { value: 'Barracks', ...p })
+      call('barracks', p)
+      call('barracks', p)
+    }
+  if (!f.court.ties[0]) {
+    call('scout', { value: f.id })
+    for (let i = 0; i < 75; i++) tick(w)
+  }
+  for (let t = 0; t < 1200 && f.status === 'Active'; t++) {
+    if (t % 150 === 0) {
+      const before = soldiers()
+      for (let k = before; k < 114; k++) call('recruit', { value: k % 3 ? 'Pikeman' : 'Cannon' })
+      recruits += soldiers() - before
+      call('march', { x: f.x, z: f.z })
+      report()
+      if (t === 0) console.log(w.news)
+    }
+    tick(w)
+  }
+  report()
+}

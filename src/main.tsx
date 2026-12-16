@@ -1,3 +1,5 @@
+import { Party, Direct, Campaigns } from './Party'
+import { reserved } from './session'
 import { courts, Powers, Lineage, Place, Subjects, courtView } from './Politics'
 import { sovereign } from './realms'
 import { Council, Intel, Infrastructure, Muster, StartingMap } from './Management'
@@ -174,7 +176,7 @@ function Title() {
           New Realm
           <ChevronRight />
         </button>
-        <button onClick={loadGame} disabled={!s.saved}>
+        <button onClick={() => loadGame()} disabled={!s.saved}>
           <FolderOpen />
           Load Saved Realm
           <ChevronRight />
@@ -186,6 +188,11 @@ function Title() {
         </button>
       </nav>
       <Files />
+      {s.saved && (
+        <button className="wide" onClick={() => go('campaigns')}>
+          Saved campaigns
+        </button>
+      )}
     </section>
   )
 }
@@ -297,9 +304,9 @@ function Lobby() {
       <div className="row between">
         <div>
           <small>Room code</small>
-          <h2 className="code">{s.code}</h2>
+          <h2 className="code">{s.code || 'Direct'}</h2>
         </div>
-        <button onClick={copyRoom}>
+        <button onClick={copyRoom} disabled={!s.code}>
           <Copy />
           Copy Link
         </button>
@@ -313,12 +320,12 @@ function Lobby() {
           key={i}
           className="slot"
           aria-pressed={s.seat === i}
-          disabled={!!s.claims[i] && s.seat !== i}
+          disabled={reserved(i) || (!!s.claims[i] && s.seat !== i)}
           onClick={() => choose(i)}
         >
           <Shield fill={colors[i]} />
           {v.name}
-          <small>{s.seat === i ? 'You' : s.claims[i] ? 'Occupied' : 'Open'}</small>
+          <small>{s.seat === i ? 'You' : s.claims[i] ? 'Occupied' : reserved(i) ? 'Reserved' : 'Open'}</small>
         </button>
       ))}
       <p>
@@ -329,16 +336,18 @@ function Lobby() {
           : 'Start with any number of players. Press Tab in play to switch to an open village.'}
       </p>
       {!s.guest && (
-        <button className="primary wide" onClick={start}>
+        <button className="primary wide" disabled={s.seat < 0} onClick={start}>
           <Play />
           Start Realm
         </button>
       )}
+      <Party />
+      {!s.guest && s.w.v.length > 1 && <Direct host />}
     </Card>
   )
 }
 function Join() {
-  const [code, set] = useState(location.hash.slice(1, 5).toUpperCase())
+  const [code, set] = useState(s.code || location.hash.slice(1, 5).toUpperCase())
   return (
     <Card title="Join Room">
       <label>Four-letter room code</label>
@@ -353,10 +362,17 @@ function Join() {
         Join Room
         <ChevronRight />
       </button>
+      <Direct host={false} />
     </Card>
   )
 }
 function Relay() {
+  const [draft, setDraft] = useState({
+    turn: s.turn,
+    username: s.username,
+    credential: s.credential,
+    signal: s.signal,
+  })
   return (
     <Card title="Network" back={() => go('menu')}>
       <p>
@@ -368,19 +384,50 @@ function Relay() {
           <label>{['TURN URL', 'Username', 'Password'][i]}</label>
           <input
             type={i === 2 ? 'password' : 'text'}
-            value={s[v]}
+            value={draft[v]}
             onChange={(e) => {
-              s[v] = e.target.value
-              update()
+              setDraft({ ...draft, [v]: e.target.value })
             }}
           />
         </div>
       ))}
+      <label>Optional PeerServer URL</label>
+      <input
+        aria-label="PeerServer URL"
+        placeholder="Default room service"
+        value={draft.signal}
+        onChange={(e) => {
+          setDraft({ ...draft, signal: e.target.value.trim() })
+        }}
+      />
       <button
         className="wide primary"
         onClick={() => {
-          if (s.turn && !/^turns?:/i.test(s.turn)) return toast('Use a turn: or turns: URL')
-          Object.assign(sessionStorage, { turn: s.turn, turnuser: s.username, turnpass: s.credential })
+          if (draft.signal) {
+            try {
+              const u = new URL(draft.signal)
+              if (
+                (u.protocol !== 'https:' &&
+                  !(u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname))) ||
+                u.username ||
+                u.password ||
+                u.hash ||
+                u.search
+              )
+                throw Error()
+            } catch {
+              return toast('Use an HTTPS PeerServer address or leave it empty')
+            }
+          }
+
+          if (draft.turn && !/^turns?:/i.test(draft.turn)) return toast('Use a turn: or turns: URL')
+          Object.assign(sessionStorage, {
+            signal: draft.signal,
+            turn: draft.turn,
+            turnuser: draft.username,
+            turnpass: draft.credential,
+          })
+          Object.assign(s, draft)
           go('menu')
         }}
       >
@@ -457,7 +504,9 @@ function Guide() {
         WASD to move, mouse to look, Space to jump, hold Shift to run or tap it to mount. Click to strike, F
         to switch weapons. Hold right click to guard. Rest between strikes to recover stamina. Buildings block
         shots. E fills a bucket at a well or river, douses flames, repairs a bridge, or takes gold from a
-        hostile treasury, storehouse or unprotected keep. Return chests to your keep.
+        hostile treasury, storehouse or unprotected keep. Press C on foot to sneak. You can now also steal
+        from allies and neutral rulers with E. Get 14 m away before suspicion reaches 100%, then use E at your
+        keep. If caught, open Frontier to pay or refuse restitution within two minutes.
       </p>
     </div>
   )
@@ -581,12 +630,10 @@ function Fate({ f }: { f: Fort }) {
       {f.status === 'Active' && (
         <>
           <Court f={f} />
-          {f.court.ties[s.seat] === 'Hostile' && (
-            <p>
-              In Hero view, press E by the gold seal southwest of the fort for gold or the barrels northeast
-              for food.
-            </p>
-          )}
+          <p>
+            In Hero view, press C on foot to sneak, then E at the gold seal southwest or barrels northeast of
+            the fort. Leave quickly and deliver the goods at your keep. Getting caught can cost an alliance.
+          </p>
           {f.court.ties[s.seat] !== 'Allied' && (
             <>
               <p>Marching here declares war and cancels trade.</p>
@@ -801,6 +848,21 @@ function Contents() {
           <p>
             Choose a court to trade, seek an alliance or march. Annex or raze after victory to claim land.
           </p>
+          {v.demand && (
+            <section className="demand">
+              <h3>{v.demand.name} demands restitution</h3>
+              <p>
+                Your hero was caught. Pay within {v.demand.due - w.time}s or lose more reputation.{' '}
+                {v.demand.reprisal ? 'Refusal also brings a retaliatory raid.' : ''}
+              </p>
+              <div className="row">
+                <button disabled={v.gold < v.demand.gold} onClick={() => cmd('restitution', { j: 1 })}>
+                  Pay {v.demand.gold} gold
+                </button>
+                <button onClick={() => cmd('restitution', { j: 0 })}>Refuse</button>
+              </div>
+            </section>
+          )}
           <Subjects />
           <Council />
           {Object.values(w.forts)
@@ -958,15 +1020,17 @@ function PauseMenu() {
           <Save />
           Save Realm
         </button>
-        <button className="wide" onClick={loadGame}>
+        <button className="wide" onClick={() => loadGame()}>
           <FolderOpen />
           Load Saved Realm
         </button>
-        <button className="wide" onClick={copyRoom}>
+        <button className="wide" disabled={!s.code} onClick={copyRoom}>
           <Copy />
           Copy Link
         </button>
         <Files />
+        <Party />
+        {!s.guest && s.w.v.length > 1 && <Direct host />}
         <button className="wide" onClick={menu}>
           <LogOut />
           Main Menu
@@ -1088,6 +1152,21 @@ function HUD() {
         <div>
           Day {1 + Math.floor(w.time / 180)} · {w.news}
         </div>
+        {v.demand && (
+          <button
+            onClick={() => {
+              if (s.hero) toggleHero()
+              panel('Frontier')
+            }}
+          >
+            Restitution · {v.demand.gold} gold · {v.demand.due - w.time}s · {s.hero ? 'V then ' : ''}Frontier
+          </button>
+        )}
+        {v.reprisal && (
+          <div>
+            Retaliation · {w.forts[v.reprisal.id]?.name} · {Math.max(0, v.reprisal.at - w.time)}s
+          </div>
+        )}
         {v.offer && w.forts[v.offer]?.status === 'Active' && !s.hero && (
           <button onClick={() => panel('Frontier')}>Offer of protection</button>
         )}
@@ -1121,10 +1200,23 @@ function HUD() {
               {h.block ? 'Guarding' : 'Stamina'} · {h.energy ?? 100}
             </small>
             <progress value={h.energy ?? 100} max="100" />
+            {h.pursuit ? (
+              <>
+                <small>
+                  Suspicion · {h.pursuit.risk}% · Escape {Math.max(0, Math.ceil(14 - distance(h, h.pursuit)))}{' '}
+                  m
+                </small>
+                <progress className="suspicion" value={h.pursuit.risk} max="100" />
+              </>
+            ) : h.carry && h.carry !== 'Water' ? (
+              <small>E at your keep to deliver</small>
+            ) : h.sneak ? (
+              <small>E to steal at another ruler’s stores</small>
+            ) : null}
           </div>
           <div className="bottom bar">
-            HP {h.hp} · {h.mounted ? 'Mounted' : 'On foot'} · {h.carry || s.weapon}　 F Weapon　 E Interact　
-            V Lord View
+            HP {h.hp} · {h.mounted ? 'Mounted' : h.sneak ? 'Sneaking' : 'On foot'} · {h.carry || s.weapon}　 C
+            Sneak　 F Weapon　 E Interact　V Lord View
           </div>
         </>
       ) : (
@@ -1165,7 +1257,13 @@ function App() {
   useEffect(() => {
     let shift = 0
     function key(e: KeyboardEvent) {
-      if (s.screen !== 'game' || e.repeat || e.target instanceof HTMLInputElement) return
+      if (
+        s.screen !== 'game' ||
+        e.repeat ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return
       if (e.key === 'Escape') {
         if (s.panel || s.selection || s.tool) panel('')
         else pause()
@@ -1181,6 +1279,7 @@ function App() {
       if (!s.hero && e.code === 'KeyB') panel('Build')
       if (!s.hero && e.code === 'KeyL') panel('Land')
       if (e.code === 'KeyV') toggleHero()
+      if (s.hero && e.code === 'KeyC') cmd('sneak')
       if (s.hero && e.code === 'KeyF') {
         s.weapon = s.weapon === 'Sword' ? 'Bow' : 'Sword'
         update()
@@ -1188,7 +1287,14 @@ function App() {
       if (e.code === 'ShiftLeft') shift = performance.now()
     }
     function up(e: KeyboardEvent) {
-      if (s.hero && e.code === 'ShiftLeft' && performance.now() - shift < 240) cmd('mount')
+      if (
+        s.screen === 'game' &&
+        !s.pause &&
+        s.hero &&
+        e.code === 'ShiftLeft' &&
+        performance.now() - shift < 240
+      )
+        cmd('mount')
     }
     window.addEventListener('keydown', key)
     window.addEventListener('keyup', up)
@@ -1220,6 +1326,10 @@ function App() {
           </div>
           {s.screen === 'menu' ? (
             <Title />
+          ) : s.screen === 'campaigns' ? (
+            <Card title="Saved campaigns">
+              <Campaigns />
+            </Card>
           ) : s.screen === 'new' ? (
             <Setup />
           ) : s.screen === 'lobby' ? (

@@ -503,7 +503,8 @@ function Walker() {
     const [x, z] = direction(),
       water = ground(p) < 0
     const speed =
-      (h.block ? 2.2 : h.mounted ? 10 : keys.has('ShiftLeft') ? 7 : 4.6) * (water ? 0.38 : h.carry ? 0.76 : 1)
+      (h.block ? 2.2 : h.sneak ? 3.8 : h.mounted ? 10 : keys.has('ShiftLeft') ? 7 : 4.6) *
+      (water ? 0.38 : h.carry ? 0.76 : 1)
     const mix = 1 - Math.exp(-Math.min(dt, 0.12) * (grounded ? 16 : 4))
     const vel = a.linvel()
     a.setLinvel({ x: vel.x + (x * speed - vel.x) * mix, y: vy, z: vel.z + (z * speed - vel.z) * mix }, true)

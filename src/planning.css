@@ -581,3 +581,14 @@ progress {
     margin-top: 10px;
   }
 }
+.heroStatus {
+  min-width: 265px;
+}
+.heroStatus .suspicion {
+  accent-color: #e69756;
+}
+.demand {
+  border: 1px solid #bd9459;
+  padding: 10px;
+  margin: 8px 0;
+}

@@ -77,6 +77,13 @@ function run(i, t) {
     const f = nearest.find((f) => f.court.routes[i])
     if (f) call('envoy', { value: f.id, j: -3 })
   }
+  // Refresh the reports before the second offensive. Some early targets
+  // have already collapsed or grown into cities by this point.
+  if (t === 2350) {
+    call('train')
+    call('train')
+  }
+  if ([2360, 2410, 2460, 2510].includes(t)) call('scout')
   if (t === 2600) {
     build('Barracks', 9, 9)
     for (let tier = 1; tier < 3; tier++) call('barracks', { x: v.x + 9, z: v.z + 9 })
@@ -87,9 +94,17 @@ function run(i, t) {
   }
   if (t === 360) for (let j = 0; j < 7; j++) call('recruit', { value: j % 3 ? 'Guard' : 'Archer' })
   if (t === 380 || t === 2720) {
-    const f = nearest.find(
-      (f) => known(w, i, f) && f.crown.rank < 4 && !f.court.routes[i] && !attacks.has(f.id),
+    const options = nearest.filter(
+      (f) =>
+        known(w, i, f) &&
+        f.crown.rank < 4 &&
+        !f.court.routes[i] &&
+        !attacks.has(f.id) &&
+        f.court.ties[i] !== 'Allied',
     )
+    const strength = (f) => (v.reports?.[f.id]?.army ?? 100) + distance(v, f) / 25
+    if (t === 2720) options.sort((a, b) => strength(a) - strength(b))
+    const f = options[0]
     if (f) {
       attacks.add(f.id)
       call('march', { x: f.x, z: f.z })

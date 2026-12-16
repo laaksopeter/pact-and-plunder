@@ -24,6 +24,7 @@ Use a desktop browser with WebGL, a mouse and a keyboard. Choose **New Realm**, 
 | Inspect or repair | Click a plot or open the town ledger in Build |
 | Command soldiers | Militia for a destination, or Frontier for a siege |
 | Change view | V |
+| Sneak on foot | C to toggle. Press E near foreign stores to steal |
 | Look around as hero | Mouse, or hold the right button if pointer lock is unavailable |
 | Jump, sprint, ride | Space, hold left Shift, tap left Shift |
 | Attack and switch weapons | Left click and F |
@@ -36,6 +37,8 @@ Use a desktop browser with WebGL, a mouse and a keyboard. Choose **New Realm**, 
 Choose **New Realm** to start in the established world. Older saves keep their original borders and population rules. Your new settlement has eight people, three soldiers, one plot, 460 gold and 200 timber. Houses provide beds. Families move in over time when there is room, food and at least 35 morale. Jobs for half the population and taxes of 10% or lower allow arrivals every 30 seconds. Otherwise arrivals take a minute. Larger settlements attract more people per wave. Nearby disasters can bring additional families.
 
 Click the population counter for beds, jobs and the next land requirement. Build a well and watchtower near the keep, add housing and connect a quarry early. The second plot requires 30 residents, 125 gold, 30 timber and two stone. Each additional purchase raises the population threshold by 45, timber by five and stone by two. Shortages freeze purchases. You can administer three plots to start. Each functioning hall adds ten places. Conquered plots count toward these limits.
+
+Every six seconds the town ledger shows gross revenue after basic expenses. When that exceeds 22 gold, a growing share stays in the local economy. Each plot after the second costs another gold per collection and each group of up to five soldiers beyond the first three costs one extra gold. You still receive at least three gold per collection. Land prices climb more sharply once you hold five plots. The atlas quotes the full next price.
 
 Open **M** to see the famous kingdoms and empires. Pick a crown or click a territory to see its capital, extent, satellite settlements and known diplomatic links. Use **View capital** to inspect the city from above. Return home with the crosshair button. Smaller courts become visible through exploration and scouting. Scouts also estimate population, garrison size and temperament. Check the age and rank of a report before you march.
 
@@ -76,7 +79,13 @@ In Build, select Trades. Place sites beside a road connected to a keep, outpost 
 
 ## Raids and river trade
 
-A treasury moves gold from your keep and adds 6% building revenue once per village. Storehouses hold supplies. Each working vault of the same type represents an equal share of the pooled balance. Raiders seek these sites. In Hero view approach a hostile vault and press E, then return the loot to your keep with E. A hostile AI court has a gold seal southwest of the center and food barrels northeast. Stealing grain can change its next harvest decision.
+A treasury moves gold from your keep and adds 6% building revenue once per village. Storehouses hold supplies. Each working vault of the same type represents an equal share of the pooled balance. Raiders seek these sites. If a player has no treasury, the keep holds their gold. AI courts have a gold seal southwest of the center and food barrels northeast. Stealing grain can change the next harvest decision.
+
+**Hero theft** — Press **V**, dismount if necessary, then press **C** to sneak. Sneaking reduces movement speed and how far away enemies can notice you. Use **E** at a foreign treasury, storehouse or exposed keep to steal. Sneaking lets you steal from allies and neutral rulers, too. Attacking or mounting ends stealth.
+
+Move 14 metres from the pickup before suspicion reaches 100%. Nearby defenders, a hostile relationship or a player watchtower make suspicion rise faster. You can ride again after getting clear. Press **E** at your own keep to bank the loot.
+
+Getting caught returns the goods, harms your reputation and ends any alliance with the victim. The fine depends on the relationship, ruler temperament, amount stolen and your standing. Open **Frontier** within two game minutes to pay or refuse. Payment settles this incident, but lost trust takes longer to rebuild. Refusing or missing the deadline costs more reputation. Hostile or warlike AI rulers will also send a retaliatory raid after 30 seconds unless you make peace or the court falls. Other players decide for themselves whether to retaliate.
 
 Buy a river plot in **Land**. In **Build → Trades**, place a harbor on dry land beside your own water or dig a canal from the shoreline. Drag diagonally for an L. A broken canal suspends sailing until repaired. Select the harbor to launch a trader for 90 gold and 30 timber or a patrol for 165 gold and 30 timber. Each port supports one of each. Pick an export when commissioning the trader. It sells five units at an off-map river market per voyage and keeps 20 food in reserve when shipping rations. Choose north or south for the fleet. Patrols intercept hostile ships and raiders along that route.
 
@@ -120,9 +129,13 @@ Use Diplomacy to arrange aid or declare a feud. Heroes can travel to an allied v
 
 The Realm Menu has a separate music toggle. Original synthesized themes follow peacetime, marching, incoming raids and disasters.
 
-The host simulates the realm. Keep that tab open. Local play pauses in the realm menu, while connected games continue. The host autosaves every 30 simulation seconds to one IndexedDB slot. Use **Save Realm** before leaving and export separate JSON files for multiple campaigns or backups. Each import checks SHA-256 to detect corruption. Only import files from trusted players. Load a save to create a fresh room and share its new code.
+**Play together** — Pick up to four seats, including the host. Share the link from the lobby with trusted friends. The host runs the simulation and should keep the tab open. Pause stops the clock only when no guests are connected. The host and each player with a village save local copies every ten game seconds. For a coordinated stop, have the host click **Save Realm** and give everyone a moment to receive the update.
 
-Room codes are short invitations. Play with trusted friends. Public PeerJS signaling and STUN require network access. If the network blocks direct connections, enter your own TURN server and short-lived credentials under Network on each device before connecting. These settings use session storage and stay out of the realm file. There is no dedicated game server or host migration.
+**Resume together** — One player with the latest copy opens **Saved campaigns** and chooses that campaign, or uses **Load Saved Realm** for the most recent one. Share the new lobby link. The same browser profile automatically reclaims its old village, even when someone else hosts. Use **Release seat** and confirm only if a returning ruler changed browsers or you want to reassign a vacant seat. Tab cycles through open villages only. Saves from earlier versions have no reservations until players claim them.
+
+**Backups** — Clearing browser data removes local saves and seat keys. Export a JSON backup before switching devices. Imported files are checked for accidental corruption with SHA-256. Only import files from trusted players. If the host leaves, a friend can start a new room from their copy. Progress since their last update may be lost. There is no always-on server or automatic cloud sync.
+
+**Connection trouble** — Room codes use public PeerJS signaling. You can choose a shared HTTPS PeerServer in Network. If codes fail, open **Direct invite** on both the host lobby and Join Room screen. The host privately sends an invite, the friend creates and sends a reply, and the host accepts. Repeat with a new invite for each friend. Both methods use WebRTC. For restrictive networks, enter your own TURN relay and temporary credentials in Network before joining. Network settings stay in that tab.
 
 ## Development
 
@@ -141,8 +154,14 @@ node live.mjs
 node --experimental-strip-types sample-seeds.mjs
 node --experimental-strip-types campaign.mjs
 node multiplayer.mjs
+node theft.mjs
+node reunion.mjs
+RESUPPLY=1 node siege-benchmark.mjs Dawnmere 140 1800
 ```
 
 The opening balance check tests the first six minutes in 12 seeded four-village realms without player intervention. The accelerated campaign uses the host simulation and four scripted rulers for 3,600 seconds. Set `SECONDS_TO_TEST=7200` for a two-hour run. It writes campaign-results.json and campaign-save.json. The multiplayer test opens the resulting mature save with four independent Chromium sessions in one room. It checks guest controls and synchronization and records browser-results.json. Both four-client scripts use the published game by default.
 
 The browser checks save screenshots and video to `recordings/`. The online test uses two independent browser contexts and public signaling. The live test uses four and defaults to the published game. Set `GAME_URL` to target another deployment. Pushes to main publish the Vite dist directory through GitHub Actions. The base path is /pact-and-plunder/.
+
+
+The reunion check runs four browser profiles, tests a reconnect during play and rehosts from a guest save. Set `DIRECT=1` to test invite exchange, `SEATS=2` for a smaller room, or set `SIGNAL_URL`, `TURN_URL`, `TURN_USER` and `TURN_PASSWORD` for your test network. The siege benchmark funds a veteran force on a fresh Riverfall map. It includes the march from home and excludes recruitment time. With `RESUPPLY=1` the commander replaces losses every 150 game seconds. To compare an earned army against a world that has also grown, use `TARGET=Dawnmere node founding.mjs`.

@@ -1,3 +1,4 @@
+import { take, answerDemand, theftTick, type Demand, type Pursuit } from './theft.ts'
 import { districts } from './districts.ts'
 import {
   administration,
@@ -139,6 +140,8 @@ export type EventKind = 'Wildfire' | 'Flood' | 'Earthquake' | 'Raid' | 'Aid' | '
 export type Hazard = Point & { kind: EventKind; end: number; owner: number }
 export type Village = Point & {
   reputation?: number
+  demand?: Demand
+  reprisal?: { id: string; at: number }
   scout?: number
   reports?: Record<string, Report>
   mission?: Mission
@@ -155,6 +158,8 @@ export type Village = Point & {
   honors?: number
   hero: Point & {
     energy?: number
+    sneak?: boolean
+    pursuit?: Pursuit
     block?: boolean
     ready?: number
     hp: number
@@ -175,6 +180,7 @@ export type Bolt = Point & {
   power: number
 }
 export type World = {
+  party?: import('./checkpoints').Party
   domains?: Record<string, string>
   chronicle?: string[]
   land: Record<string, number>
@@ -348,7 +354,8 @@ export function survey(w: World, i: number, p: Point) {
     ([x, z]) => w.land[key({ x: center.x + x * SIZE, z: center.z + z * SIZE })] === i,
   )
   const held = Object.values(w.land).filter((v) => v === i).length
-  const price = 100 + 25 * held + 12 * (held - 1) ** 2
+  // Larger borders require more land surveying and administration.
+  const price = 100 + 25 * held + 12 * (held - 1) ** 2 + (w.domains ? 12 * Math.max(0, held - 4) ** 2 : 0)
   return { center, id, owner, fort, linked, price }
 }
 export function connected(w: World, i: number) {
@@ -528,10 +535,20 @@ export function income(w: World, i: number) {
   const tax = w.v[i].tax ?? 10
   const gate = gates(w, i),
     multiplier = fee(w.v[i]) * (1 - 0.38 * gate.fraction)
-  const upkeep = Math.floor(pop * 0.39) + Math.max(0, w.units.filter((u) => u.owner === i).length - 3)
+  const extraSoldiers = Math.max(0, w.units.filter((u) => u.owner === i).length - 3)
+  const upkeep = Math.floor(pop * 0.39) + extraSoldiers
   const staffed = Math.min(1, (pop + 4) / Math.max(1, jobs))
+  // Keep early revenue intact. As towns grow, a larger share of new taxes stays local.
+  const gross = Math.max(3, Math.round(((gold + Math.min(pop, jobs) / 4 - upkeep) * tax * multiplier) / 10))
+  const taxable = w.domains && gross > 22 ? Math.floor(16 + Math.sqrt(6 * (gross - 16))) : gross
+  const administration = w.domains ? Math.max(0, Object.values(w.land).filter((n) => n === i).length - 2) : 0
+  const payroll = w.domains ? Math.ceil(extraSoldiers / 5) : 0
   return {
-    gold: Math.max(3, Math.round(((gold + Math.min(pop, jobs) / 4 - upkeep) * tax * multiplier) / 10)),
+    gross,
+    administration,
+    payroll,
+    local: gross - taxable,
+    gold: Math.max(3, taxable - administration - payroll),
     wood: Math.max(2, Math.round(wood * (0.55 + 0.45 * staffed))) + output(w, i).timber,
   }
 }
@@ -779,7 +796,16 @@ export function act(w: World, i: number, c: Command) {
         h.z = p.z
       }
       break
+    case 'restitution':
+      answerDemand(w, i, j === 1)
+      break
+    case 'sneak':
+      if (h.mounted) return notify(w, 'Dismount to sneak')
+      h.sneak = !h.sneak
+      break
     case 'mount':
+      if (h.pursuit) return notify(w, 'Escape on foot before mounting')
+      h.sneak = false
       h.mounted = !h.mounted
       break
     case 'buy': {
@@ -965,7 +991,10 @@ export function act(w: World, i: number, c: Command) {
         for (const u of w.units)
           if (u.owner === i) {
             u.order = k === 'Hold' ? 'Hold' : 'March'
-            u.target = { x: p.x + ((rank % 5) - 2) * 0.89, z: p.z + Math.floor(rank / 5) * 0.87 }
+            // The rear of a large assault could previously stop an entire district
+            // away from the keep. Feed successive ranks toward the same objective.
+            const row = Math.floor(rank / 5)
+            u.target = { x: p.x + ((rank % 5) - 2) * 0.89, z: p.z + (dest ? row % 5 : row) * 0.87 }
             rank++
           }
       }
@@ -1010,19 +1039,23 @@ export function act(w: World, i: number, c: Command) {
     case 'interact': {
       const fire = w.events.find((e) => e.kind === 'Wildfire' && distance(e, h) < 5)
       const bridge = w.buildings.find((b) => b.kind === 'Bridge' && b.hp < 100 && distance(b, h) < 5)
-      const victim = w.v.findIndex((a, j) => hostile(w, i, j) && distance(a, h) < 5)
+      const target = (j: number) => !!w.v[j] && j !== i && (h.sneak || hostile(w, i, j))
+      const victim = w.v.findIndex((a, j) => target(j) && distance(a, h) < 5)
       const vault = w.buildings
         .filter(
           (t) =>
             t.hp &&
-            hostile(w, i, t.owner) &&
+            !t.planned &&
+            target(t.owner) &&
             ['Treasury', 'Storehouse'].includes(t.kind) &&
             distance(t, h) < 4,
         )
         .sort((a, b) => distance(a, h) - distance(b, h))[0]
       const court = nearbyForts(w, h).find(
-        (t) => enemies(t, i) && courtStores(t).some((b) => distance(b, h) < 3.6),
+        (t) => (h.sneak || enemies(t, i)) && courtStores(t).some((b) => distance(b, h) < 3.6),
       )
+      if (!h.carry && (court || vault || victim >= 0) && (v.demand || v.reprisal))
+        return notify(w, 'Resolve the last theft first')
       if (fire && h.carry === 'Water') {
         w.events = w.events.filter((e) => e !== fire)
         h.carry = ''
@@ -1031,10 +1064,12 @@ export function act(w: World, i: number, c: Command) {
         bridge.hp = 100
         notify(w, 'Bridge repaired', 'build')
       } else if (h.carry.startsWith('Gold') && distance(v, h) < 5) {
+        delete h.pursuit
         v.gold += Number(h.carry.split(' ')[1])
         h.carry = ''
         notify(w, 'Chest delivered', 'gold')
       } else if (h.carry && h.carry !== 'Water' && distance(v, h) < 5) {
+        delete h.pursuit
         const [g, amt] = h.carry.split(' ')
         if (g === 'timber') v.wood += Number(amt)
         else if (goods.includes(g as Good)) v.stock[g as Exclude<Good, 'timber'>] += Number(amt)
@@ -1048,17 +1083,19 @@ export function act(w: World, i: number, c: Command) {
         if (treasury) c.wealth -= n
         else c.grain = (c.grain ?? 0) - n
         h.carry = (treasury ? 'Gold ' : 'food ') + n
-        notify(w, 'Return ' + h.carry + ' to your keep', 'gold')
+        take(w, i, court)
       } else if (vault && !h.carry) {
         h.carry = loot(w, vault, 120)
-        notify(w, h.carry ? 'Return ' + h.carry + ' to your keep' : 'Empty vault', 'gold')
+        if (h.carry) take(w, i, vault.owner)
+        else notify(w, 'Empty vault', '')
       } else if (victim >= 0 && !h.carry) {
         if (vaults(w, victim, 'Treasury').length) return notify(w, 'Find the treasury', '')
         const t = w.v[victim],
           loot = Math.min(t.gold, 120)
+        if (!loot) return notify(w, 'Empty keep')
         t.gold -= loot
-        h.carry = 'Gold ' + (loot + (victim === threat(w) ? 150 : 0))
-        notify(w, 'Return the chest to your keep', 'gold')
+        h.carry = 'Gold ' + (loot + (hostile(w, i, victim) && victim === threat(w) ? 150 : 0))
+        take(w, i, victim, loot)
       } else if (h.carry === 'Water') {
         h.carry = ''
         notify(w, 'Bucket set down', '')
@@ -1151,8 +1188,17 @@ export function step(w: World) {
       v.gold += gain.gold
       v.wood += gain.wood
     }
+    theftTick(w, i)
     if (v.hero.hp <= 0) {
-      Object.assign(v.hero, { x: v.x, z: v.z + 8, hp: 100, carry: '', block: false, energy: 100 })
+      Object.assign(v.hero, {
+        x: v.x,
+        z: v.z + 8,
+        hp: 100,
+        carry: '',
+        sneak: false,
+        block: false,
+        energy: 100,
+      })
       notify(w, v.name + ' hero returns to the keep')
     }
     if (distance(v.hero, v) < 6) v.hero.hp = Math.min(100, v.hero.hp + 4)
@@ -1556,6 +1602,7 @@ function heroStrike(w: World, i: number, dir: Point, ranged: boolean) {
   const cost = ranged ? 16 : 12
   if ((h.ready ?? 0) > w.frame || h.block || h.carry) return
   if ((h.energy ?? 100) < cost) return notify(w, 'Recover stamina', '')
+  h.sneak = false
   h.energy = (h.energy ?? 100) - cost
   h.ready = w.frame + (ranged ? 5 : 2)
   if (ranged) {
@@ -1781,7 +1828,7 @@ function reinforcements(w: World) {
     if (f.status !== 'Active') continue
     const besieged =
       w.units.some((u) => enemies(f, u.owner) && distance(u, f) < 30) ||
-      w.v.some((v, i) => enemies(f, i) && distance(v.hero, f) < 30)
+      w.v.some((v, i) => enemies(f, i) && !v.hero.sneak && distance(v.hero, f) < 30)
     if (!besieged) {
       if (f.mustered && (f.quiet = (f.quiet ?? 0) + 1) >= 90) {
         f.mustered = false
@@ -1839,7 +1886,7 @@ function motion(w: World, second: boolean) {
         distance(t, u) < (arch ? spec.range : 9),
     )
     const enemy = foes.sort((a, b) => distance(a, u) - distance(b, u))[0]
-    const victim = w.v.find((v, j) => fights(j) && distance(u, v.hero) < 7)
+    const victim = w.v.find((v, j) => fights(j) && distance(u, v.hero) < (v.hero.sneak ? 2 : 7))
     const strong = friendly
       ? active.find(
           (f) => (!f.crown || !defenders(f)) && enemies(f, i) && distance(f, u) < (arch ? spec.range : 6.3),
@@ -1990,7 +2037,9 @@ function motion(w: World, second: boolean) {
           .filter((u) => enemies(f, u.owner) && distance(u, f) < 19)
           .sort((a, b) => distance(f, a) - distance(f, b))[0]
         if (near) hitUnit(w, near, 13 + Math.min(25, Math.floor(f.max / 65)))
-        else for (const [j, v] of w.v.entries()) if (enemies(f, j) && distance(v.hero, f) < 25) harm(w, v, 13)
+        else
+          for (const [j, v] of w.v.entries())
+            if (enemies(f, j) && !v.hero.sneak && distance(v.hero, f) < 25) harm(w, v, 13)
       }
   }
   w.units = w.units.filter(
