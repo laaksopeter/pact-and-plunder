@@ -1,0 +1,261 @@
+.hud .bar.bottom {
+  gap: 1px;
+}
+.hud .bar.bottom button {
+  min-width: 89px;
+}
+.hud aside {
+  width: min(360px, 96vw);
+  scrollbar-width: thin;
+  scrollbar-color: #9a8459 #10232c;
+}
+.census,
+.palette,
+.atlasBody,
+.plotmap,
+.parcelInfo {
+  display: grid;
+}
+.census {
+  grid-template-columns: repeat(3, 1fr);
+  padding: 9px 0;
+  margin: 8px 0 13px;
+  border-block: 1px solid #ceb17444;
+  text-align: center;
+  font-size: 14px;
+  color: #b2c4c3;
+}
+.census strong {
+  display: block;
+  color: var(--gold);
+  font: 600 20px var(--heading);
+}
+.palette {
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.palette button {
+  padding: 7px;
+  gap: 8px;
+  font-size: 12px;
+  text-align: left;
+  justify-content: start;
+  min-height: 54px;
+}
+.palette button small {
+  font: 14px Alegreya;
+  gap: 5px;
+  letter-spacing: 0;
+}
+.palette small svg {
+  width: 14px;
+  height: 14px;
+}
+.palette [data-kind='House'] {
+  border-left: 4px solid #65c477;
+}
+.palette [data-kind='Market'] {
+  border-left: 4px solid #4aabdb;
+}
+.palette [data-kind='Workshop'] {
+  border-left: 4px solid #efb547;
+}
+.palette [data-kind='Remove'] {
+  min-height: 34px;
+}
+
+.hint {
+  min-height: 42px;
+  font-size: 16px;
+}
+.tooltray {
+  position: absolute;
+  bottom: 123px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 94vw;
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  pointer-events: auto;
+}
+.tooltray .warn {
+  color: #ffad90;
+}
+.tip {
+  color: #c8d5cb;
+  font-size: 14px;
+  max-width: 400px;
+}
+.tooltray .plain {
+  color: var(--gold);
+}
+.mapback {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: auto;
+  background: #03121694;
+  display: grid;
+  place-items: center;
+  backdrop-filter: blur(3px);
+}
+.atlas {
+  position: relative;
+  padding: 24px 30px;
+  width: min(810px, 97vw);
+  max-height: 94vh;
+  overflow: auto;
+}
+.atlasHeader {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  color: var(--gold);
+  margin-bottom: 15px;
+}
+.atlasHeader h2 {
+  font-size: 23px;
+  margin: 0;
+  color: #faeccf;
+}
+.atlasHeader small {
+  margin-left: auto;
+  margin-right: 42px;
+}
+.atlasBody {
+  grid-template-columns: 1.65fr 1fr;
+  gap: 25px;
+}
+.plotmap {
+  grid-template-columns: repeat(9, 1fr);
+  border: 1px solid #9f875b;
+  box-shadow: 0 4px 12px #0005;
+  gap: 1px;
+  background: #0c1b1b;
+  padding: 3px;
+}
+.plotmap button {
+  position: relative;
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  background-image: linear-gradient(125deg, #ffffff05, #11100026);
+  border: 1px solid #fff1;
+  border-radius: 0;
+  box-shadow: none;
+}
+.plotmap svg {
+  width: 52%;
+  height: 52%;
+  position: relative;
+  color: #fff4c9;
+}
+.plotmap button[aria-label^='Wilds'] svg {
+  width: 40%;
+  color: #899d73;
+  opacity: 0.68;
+}
+.plotmap button[aria-pressed='true'] {
+  outline: 2px solid #ffdc8a;
+  outline-offset: -2px;
+  filter: brightness(1.25);
+}
+.river {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 22%;
+  background: #5da9bc;
+}
+.plus {
+  font: 25px Alegreya;
+  position: relative;
+  color: white;
+}
+.mapnav {
+  justify-content: center;
+  gap: 6px;
+  padding-top: 10px;
+}
+.mapnav button {
+  min-height: 31px;
+  padding: 3px 11px;
+}
+.parcelInfo {
+  display: block;
+  padding: 6px 0;
+}
+.parcelInfo h3 {
+  font-size: 21px;
+}
+.parcelInfo button {
+  white-space: normal;
+}
+.legend {
+  margin-top: 22px;
+  border-top: 1px solid #a481575c;
+}
+.legend p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+.legend svg {
+  color: var(--gold);
+}
+.heroStatus {
+  position: absolute;
+  bottom: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #10212be0;
+  padding: 10px 18px;
+  border-radius: 3px;
+}
+progress {
+  width: 100%;
+  height: 9px;
+  accent-color: #efbd65;
+}
+@media (max-width: 860px) {
+  .hud .bar.bottom button {
+    min-width: 0;
+  }
+  .tooltray {
+    bottom: 100px;
+    gap: 9px;
+  }
+  .mapnav button {
+    padding: 2px 6px;
+  }
+  .tip {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .atlasBody {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+  .atlas {
+    padding: 16px;
+  }
+  .atlasHeader h2 {
+    font-size: 16px;
+  }
+  .legend {
+    display: none;
+  }
+  .hud .top .bar {
+    max-width: 66vw;
+  }
+  .tooltray {
+    font-size: 13px;
+  }
+  .tooltray button {
+    font-size: 11px;
+  }
+}

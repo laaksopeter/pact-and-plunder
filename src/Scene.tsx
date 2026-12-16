@@ -3,6 +3,7 @@ import {
   Physics,
   RigidBody,
   CuboidCollider,
+  TrimeshCollider,
   CapsuleCollider,
   type RapierRigidBody,
 } from '@react-three/rapier'
@@ -10,7 +11,23 @@ import { useMemo, useState, useEffect, useRef, Suspense } from 'react'
 import * as T from 'three'
 import { Batch, landscape, town, sky, vista } from './art'
 import { s, cmd, update } from './session'
-import { chunk, terrain, colors, snap, distance, type Point } from './world'
+import {
+  chunk,
+  terrain,
+  colors,
+  snap,
+  distance,
+  footprint,
+  solid,
+  level,
+  mapSeed,
+  surface,
+  preview,
+  parcel,
+  lot,
+  SIZE,
+  type Point,
+} from './world'
 
 const keys = new Set<string>()
 window.addEventListener('keydown', (e) => {
@@ -60,28 +77,146 @@ function Vista() {
     </>
   )
 }
-function Tile({ x, z, seed }: { x: number; z: number; seed: string }) {
-  const group = useMemo(() => landscape(seed, x, z), [x, z, seed])
+function Tile({ x, z, seed, cleared }: { x: number; z: number; seed: string; cleared: string }) {
+  const group = useMemo(() => landscape(seed, x, z, cleared), [x, z, seed, cleared])
   return <Object3 group={group} />
 }
+// One dynamic draw call for walking figures, status bars and projectiles.
 function Mobile() {
-  const w = s.w
-  const group = useMemo(() => {
+  const mesh = useRef<T.InstancedMesh>(null)
+  const actors = useMemo(() => new Map<number, { x: number; z: number; angle: number; stride: number }>(), [])
+  const obj = useMemo(() => new T.Object3D(), [])
+  const color = useMemo(() => new T.Color(), [])
+  useFrame((state, dt) => {
+    const w = s.w,
+      m = mesh.current!
+    let k = 0
+    function box(
+      x: number,
+      y: number,
+      z: number,
+      a: number,
+      b: number,
+      d: number,
+      c: string,
+      r = 0,
+      tilt = 0,
+    ) {
+      if (k >= m.instanceMatrix.count) return
+      obj.position.set(x, y, z)
+      obj.rotation.set(tilt, r, 0, 'YXZ')
+      obj.scale.set(a, b, d)
+      obj.updateMatrix()
+      m.setMatrixAt(k, obj.matrix)
+      m.setColorAt(k++, color.set(c))
+    }
+    const present = new Set<number>()
+    for (const u of [...w.citizens, ...w.units]) {
+      const id = u.id!,
+        guard = 'hp' in u
+      if (distance(u, s.hero ? w.v[s.seat].hero : s.focus) > 84) continue
+      present.add(id)
+      let a = actors.get(id)
+      if (!a) {
+        a = { x: u.x, z: u.z, angle: 0, stride: 0 }
+        actors.set(id, a)
+      }
+      const d = distance(a, u),
+        amount = 1 - Math.exp(-dt * 10)
+      if (d > 0.035) {
+        a.angle = Math.atan2(u.x - a.x, u.z - a.z)
+        a.stride += d * amount * 4
+      } else if (guard) a.angle = u.facing ?? a.angle
+      a.x += (u.x - a.x) * amount
+      a.z += (u.z - a.z) * amount
+      const y = surface(w, a),
+        r = a.angle,
+        cs = Math.cos(r),
+        sn = Math.sin(r)
+      const walk = d > 0.035 ? Math.sin(a.stride) : 0
+      const body = guard
+        ? (u.hit ?? -10) > w.frame - 2
+          ? '#ffffff'
+          : colors[u.owner] || '#c13426'
+        : ['#ab6140', '#f1b348', '#e2c494', '#4e706b'][id % 4]
+      function part(
+        dx: number,
+        dy: number,
+        dz: number,
+        sx: number,
+        sy: number,
+        sz: number,
+        c: string,
+        t = 0,
+      ) {
+        box(a!.x + dx * cs + dz * sn, y + dy, a!.z + dz * cs - dx * sn, sx, sy, sz, c, r, t)
+      }
+      for (const side of [-1, 1]) {
+        part(0.109 * side, 0.22, side * walk * 0.088, 0.156, 0.43, 0.174, '#48352b', walk * side * 0.46)
+        part(0.245 * side, 0.67, -side * walk * 0.11, 0.12, 0.4, 0.14, body, -side * walk * 0.5)
+      }
+      part(0, 0.62, 0, 0.43, 0.58, 0.33, body)
+      part(0, 0.5, 0, 0.45, 0.08, 0.36, '#54362b')
+      part(0, 1.02, 0, 0.33, 0.33, 0.32, '#df9866')
+      part(0, 1.16, 0, 0.4, 0.18, 0.4, guard ? '#596b71' : '#713b1f')
+      if (guard) {
+        const hit = u.state === 'Fight' || u.state === 'Siege' || u.state === 'Breach'
+        const t = hit ? Math.max(0, (u.cooldown ?? 0) - w.frame) / 5 : 0
+        if (u.role === 'Archer') {
+          part(0.32, 0.76, 0.25, 0.82, 0.07, 0.08, '#613522')
+          part(0.32, 0.8, 0.27, 0.05, 0.05, 0.81, '#dad6cb')
+        } else {
+          part(0.34, 0.77, 0.24 + t * 0.36, 0.063, 1.42, 0.063, '#694634', 0.14 + t)
+          part(
+            0.34,
+            0.77 + 0.77 * Math.cos(0.14 + t),
+            0.24 + t * 0.36 + 0.77 * Math.sin(0.14 + t),
+            0.11,
+            0.22,
+            0.1,
+            '#edf1e0',
+            0.14 + t,
+          )
+          part(-0.22, 0.65, 0.225, 0.45, 0.52, 0.08, body)
+          part(-0.22, 0.65, 0.275, 0.07, 0.42, 0.025, '#ffda7e')
+        }
+        const health = Math.max(0, Math.min(1, u.hp / (u.role === 'Archer' ? 62 : u.owner < 0 ? 48 : 90)))
+        if (health < 0.98 || hit || u.owner < 0) {
+          const ang = s.hero ? -s.yaw : s.yaw
+          box(a.x, y + 1.75, a.z, 1.06, 0.09, 0.07, '#301f1c', ang)
+          box(a.x, y + 1.76, a.z, health, 0.105, 0.09, u.owner < 0 ? '#ff4c3c' : '#77ec99', ang)
+        }
+      } else if (u.job === 'Trader') part(0, 0.7, -0.25, 0.42, 0.39, 0.28, '#865328')
+      else part(0, 1.11, 0, 0.48, 0.07, 0.48, '#cd9034')
+    }
+    for (const id of actors.keys()) if (!present.has(id)) actors.delete(id)
+    for (const p of w.bolts)
+      box(p.x, surface(w, p) + 1, p.z, 0.085, 0.085, 1.48, '#fff2a7', Math.atan2(p.dx, p.dz))
+    m.count = k
+    m.instanceMatrix.needsUpdate = true
+    if (m.instanceColor) m.instanceColor.needsUpdate = true
+  })
+  const heroes = useMemo(() => {
     const b = new Batch()
-    w.units.forEach((u) =>
-      b.person(u.x, Math.max(0.1, terrain(w.seed, u.x, u.z)), u.z, colors[u.owner] || '#c92312'),
-    )
-    w.v.forEach((v, i) => {
+    s.w.v.forEach((v, i) => {
       const h = v.hero,
-        y = terrain(w.seed, h.x, h.z)
+        y = surface(s.w, h)
       if (i !== s.seat || !s.hero) {
         if (h.mounted) b.horse(h.x, y, h.z)
         b.person(h.x, y + (h.mounted ? 1.25 : 0), h.z, colors[i])
       }
     })
     return b.group()
-  }, [w.time, w.seq, s.hero, s.seat, JSON.stringify(w.v.map((v) => v.hero))])
-  return <Object3 group={group} />
+  }, [s.hero, s.seat, JSON.stringify(s.w.v.map((v) => v.hero))])
+  return (
+    <>
+      <instancedMesh ref={mesh} args={[undefined, undefined, 10000]} frustumCulled={false}>
+        <boxGeometry />
+        <meshStandardMaterial flatShading />
+      </instancedMesh>
+      <Object3 group={heroes} />
+    </>
+  )
 }
 function Effects() {
   const w = s.w
@@ -92,7 +227,7 @@ function Effects() {
   return (
     <group ref={ref}>
       {w.events.map((e, i) => {
-        const y = terrain(w.seed, e.x, e.z)
+        const y = level(w, e)
         if (e.kind === 'Wildfire' || e.kind === 'Aid')
           return (
             <group key={i} position={[e.x, y, e.z]}>
@@ -123,7 +258,7 @@ function Arms() {
     a.translateX(0.41)
     a.translateY(-0.36 + Math.sin(clock.elapsedTime * 4) * 0.008)
     a.translateZ(-0.59)
-    a.rotateZ(0.28)
+    a.rotateZ(s.w.v[s.seat].hero.block ? 1.42 : 0.28)
     a.rotateX(-0.32 - Math.max(0, 1 - (performance.now() - swing) / 290) * 1.32)
   })
   const h = s.w.v[s.seat].hero
@@ -169,22 +304,37 @@ function Arms() {
   )
 }
 let swing = -500
+function TerrainBody({ x, z }: { x: number; z: number }) {
+  const seed = mapSeed(s.w)
+  const geometry = useMemo(() => {
+    const v: number[] = [],
+      idx: number[] = []
+    for (let i = 0; i <= 48; i++)
+      for (let j = 0; j <= 48; j++) {
+        const px = x * 48 - 48 + i * 2,
+          pz = z * 48 - 48 + j * 2,
+          n = i * 49 + j
+        v.push(px, terrain(seed, px, pz), pz)
+        if (i < 48 && j < 48) idx.push(n, n + 1, n + 49, n + 49, n + 1, n + 50)
+      }
+    return [new Float32Array(v), new Uint32Array(idx)] as [Float32Array, Uint32Array]
+  }, [x, z, seed])
+  return (
+    <RigidBody type="fixed" colliders={false}>
+      <TrimeshCollider args={geometry} />
+    </RigidBody>
+  )
+}
 function Walker() {
   const body = useRef<RapierRigidBody>(null),
     last = useRef(0),
     sent = useRef(0),
     h = s.w.v[s.seat].hero
-  const ground = (p: Point) => {
-    const water = s.w.events.some((e) => e.kind === 'Flood' && Math.abs(p.z - e.z) < 25)
-    return Math.max(
-      water ? 1.24 : -0.36,
-      terrain(s.w.seed, p.x, p.z),
-      s.w.buildings.some((b) => b.kind === 'Bridge' && b.hp && distance(b, p) < 2) ? 1.12 : -2,
-    )
-  }
+  const ground = (p: Point) => surface(s.w, p)
+  const jump = useRef(false)
   const initial = useMemo<[number, number, number]>(() => [h.x, ground(h) + 0.82, h.z], [])
   useFrame(({ camera, clock }, dt) => {
-    if (!body.current || !s.hero) return
+    if (!body.current || !s.hero || s.pause) return
     const a = body.current,
       p = a.translation(),
       y = ground(p) + 0.82
@@ -193,13 +343,19 @@ function Walker() {
       return
     }
     let vy = a.linvel().y
-    if (p.y <= y + 0.045 && vy <= 0) {
-      a.setTranslation({ ...p, y }, true)
-      vy = keys.has('Space') ? 6.5 : 0
+    const grounded = p.y <= y + 0.13 && vy <= 0.2
+    if (grounded) {
+      if (p.y < y - 0.065) a.setTranslation({ ...p, y }, true)
+      vy = keys.has('Space') && !jump.current ? 6.6 : Math.max(-0.5, vy)
     }
+    jump.current = keys.has('Space')
     const [x, z] = direction(),
-      speed = h.mounted ? 10 : keys.has('ShiftLeft') ? 7 : 4.6
-    a.setLinvel({ x: x * speed, y: vy, z: z * speed }, true)
+      water = ground(p) < 0
+    const speed =
+      (h.block ? 2.2 : h.mounted ? 10 : keys.has('ShiftLeft') ? 7 : 4.6) * (water ? 0.38 : h.carry ? 0.76 : 1)
+    const mix = 1 - Math.exp(-Math.min(dt, 0.12) * (grounded ? 16 : 4))
+    const vel = a.linvel()
+    a.setLinvel({ x: vel.x + (x * speed - vel.x) * mix, y: vy, z: vel.z + (z * speed - vel.z) * mix }, true)
     if (clock.elapsedTime - last.current > 0.1 && distance(p, h) > 0.018) {
       cmd('move', { x: p.x, z: p.z })
       last.current = clock.elapsedTime
@@ -221,21 +377,38 @@ function Walker() {
   })
   return (
     <>
-      <RigidBody position={initial} ref={body} colliders={false} enabledRotations={[false, false, false]}>
+      <TerrainBody key={chunk(h.x) + ',' + chunk(h.z)} x={chunk(h.x)} z={chunk(h.z)} />
+      <RigidBody ccd position={initial} ref={body} colliders={false} enabledRotations={[false, false, false]}>
         <CapsuleCollider args={[0.48, 0.31]} />
       </RigidBody>
       {s.w.buildings
-        .filter((b) => b.hp && b.kind !== 'Road' && b.kind !== 'Bridge' && distance(b, h) < 32)
-        .map((b) => (
-          <RigidBody
-            type="fixed"
-            key={b.x + ',' + b.z}
-            position={[b.x, terrain(s.w.seed, b.x, b.z) + 1, b.z]}
-            colliders={false}
-          >
-            <CuboidCollider
-              args={[b.kind === 'Keep' ? 2 : 1, 1, b.kind === 'Keep' ? 2 : b.kind === 'Wall' ? 0.25 : 1]}
-            />
+        .filter((b) => b.hp && !b.planned && b.kind !== 'Road' && distance(b, h) < 35)
+        .map((b) => {
+          const [x, z] = footprint(b),
+            bridge = b.kind === 'Bridge'
+          return (
+            <RigidBody
+              type="fixed"
+              key={b.x + ',' + b.z + '-' + b.kind + '-' + b.turn}
+              position={[b.x, bridge ? 0.89 : level(s.w, b) + 1, b.z]}
+              colliders={false}
+            >
+              <CuboidCollider args={bridge ? [1.505, 0.225, 1.39] : [x, 1, z]} />
+            </RigidBody>
+          )
+        })}
+      {Object.values(s.w.forts)
+        .filter((f) => f.status !== 'Ruins' && distance(f, h) < 35)
+        .map((f) => (
+          <RigidBody type="fixed" key={f.id} position={[f.x, level(s.w, f) + 1, f.z]} colliders={false}>
+            <CuboidCollider args={[3.32, 1, 3.32]} />
+          </RigidBody>
+        ))}
+      {s.w.rocks
+        .filter((p) => distance(h, p) < 30)
+        .map((p, i) => (
+          <RigidBody type="fixed" key={i} position={[p.x, level(s.w, p) + 0.3, p.z]} colliders={false}>
+            <CuboidCollider args={[0.78, 0.8, 0.78]} />
           </RigidBody>
         ))}
       <Arms />
@@ -249,6 +422,75 @@ function direction() {
   const a = s.hero ? -s.yaw : s.yaw
   return [(x * Math.cos(a) + z * Math.sin(a)) / n, (z * Math.cos(a) - x * Math.sin(a)) / n]
 }
+function Sites() {
+  const w = s.w,
+    p = s.cursor,
+    i = s.seat,
+    tool = s.tool
+  if (tool === 'March' || !tool) return null
+  const plan = p ? preview(w, i, tool, s.anchor ?? p, p, s.vertical) : null
+  const radius = tool === 'Well' ? 11 : tool === 'Watchtower' ? 16 : tool === 'Market' ? 15 : 0
+  const color = plan?.reason || tool === 'Remove' ? '#ff4a40' : '#52ffac'
+  return (
+    <>
+      {Object.entries(w.land).map(([id, owner]) => {
+        const [x, z] = id.split(',').map(Number)
+        if (Math.hypot(x - s.focus.x, z - s.focus.z) > 97) return null
+        const y = level(w, { x, z }) + 0.098
+        return (
+          <group key={id} position={[x, y, z]}>
+            {owner === i && <gridHelper args={[SIZE, 11, '#ecda9e', '#e3d097']} />}
+            {[-1, 1].map((sign) => (
+              <group key={sign}>
+                <mesh position={[(sign * SIZE) / 2, 0, 0]}>
+                  <boxGeometry args={[0.14, 0.12, SIZE]} />
+                  <meshBasicMaterial color={owner === i ? '#ffd476' : '#ff7359'} />
+                </mesh>
+                <mesh position={[0, 0, (sign * SIZE) / 2]}>
+                  <boxGeometry args={[SIZE, 0.12, 0.14]} />
+                  <meshBasicMaterial color={owner === i ? '#ffd476' : '#ff7359'} />
+                </mesh>
+              </group>
+            ))}
+          </group>
+        )
+      })}
+      {p && radius > 0 && (
+        <mesh position={[p.x, level(w, p) + 0.16, p.z]} rotation-x={-Math.PI / 2}>
+          <ringGeometry args={[radius - 0.16, radius, 64]} />
+          <meshBasicMaterial color="#92f8ff" transparent opacity={0.85} />
+        </mesh>
+      )}
+      {plan?.cells.map((t, j) => {
+        const wall = tool === 'Wall',
+          tall = ['House', 'Market', 'Workshop', 'Well', 'Watchtower', 'Outpost'].includes(tool)
+        const y = Math.max(0.08, level(w, t))
+        return (
+          <group key={j} position={[t.x, y + 0.15, t.z]}>
+            <mesh rotation-x={-Math.PI / 2}>
+              <planeGeometry args={[2.89, 2.89]} />
+              <meshBasicMaterial transparent opacity={0.58} color={color} depthWrite={false} />
+            </mesh>
+            {(wall || tall) && (
+              <mesh position-y={wall ? 1 : 0.7}>
+                <boxGeometry
+                  args={
+                    wall
+                      ? plan.turn
+                        ? [0.5, 2, 3]
+                        : [3, 2, 0.5]
+                      : [1.95, tool === 'Watchtower' ? 3 : 1.4, 1.75]
+                  }
+                />
+                <meshBasicMaterial transparent depthWrite={false} color={color} opacity={0.48} />
+              </mesh>
+            )}
+          </group>
+        )
+      })}
+    </>
+  )
+}
 function Play() {
   const { camera, gl } = useThree(),
     canvas = gl.domElement,
@@ -261,10 +503,27 @@ function Play() {
   }, [camera, s.hero])
   const [area, setArea] = useState([chunk(s.focus.x), chunk(s.focus.z)])
   const [cx, cz] = area
-  const overlay = useRef<T.Group>(null)
+  const clearing = useMemo(() => {
+    const all = [
+      ...w.buildings.map((b) => [b.x, b.z, b.kind === 'Keep' ? 10 : 2.05]),
+      ...Object.values(w.forts).map((f) => [f.x, f.z, 7]),
+    ]
+    return (i: number, j: number) =>
+      all
+        .filter(([x, z, r]) => Math.abs(x - 48 * i) < 24 + r && Math.abs(z - 48 * j) < 24 + r)
+        .map((a) => a.join(','))
+        .join(';')
+  }, [w.buildings.length, JSON.stringify(w.buildings.map((b) => [b.x, b.z])), Object.keys(w.forts).length])
   const structure = useMemo(
     () => town(w, { x: cx * 48, z: cz * 48 }),
-    [cx, cz, w.seed, JSON.stringify(w.buildings), JSON.stringify(w.forts), w.rocks.length],
+    [
+      cx,
+      cz,
+      w.seed,
+      JSON.stringify(w.buildings),
+      JSON.stringify(Object.values(w.forts).map((f) => [f.id, f.status, f.mustered])),
+      w.rocks.length,
+    ],
   )
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.11),
@@ -276,7 +535,7 @@ function Play() {
         p.z += z * dt * s.zoom * 0.59
         s.yaw += (+keys.has('KeyQ') - +keys.has('KeyE')) * dt * 1.7
       }
-      const y = Math.max(0, terrain(w.seed, p.x, p.z)),
+      const y = Math.max(0, terrain(mapSeed(w), p.x, p.z)),
         a = s.yaw,
         l = s.zoom
       const shake = s.w.events.some((e) => e.kind === 'Earthquake' && e.end - s.w.time > 40)
@@ -305,9 +564,16 @@ function Play() {
       plane.constant = -1
       for (let i = 0; i < 3; i++) {
         ray.ray.intersectPlane(plane, v)
-        plane.constant = -Math.max(0, terrain(s.w.seed, v.x, v.z))
+        plane.constant = -Math.max(0, terrain(mapSeed(s.w), v.x, v.z))
       }
       return { x: snap(v.x), z: snap(v.z) }
+    }
+    function hover(p: Point) {
+      if (!s.tool || s.tool === 'March') return
+      if (!s.cursor || distance(s.cursor, p) > 0) {
+        s.cursor = p
+        update()
+      }
     }
     function move(e: MouseEvent) {
       if (s.pause) return
@@ -321,12 +587,15 @@ function Play() {
           px = e.clientX
           py = e.clientY
         }
-        const p = plot(e)
-        overlay.current?.position.set(p.x, Math.max(0.15, terrain(s.w.seed, p.x, p.z)) + 0.13, p.z)
+        hover(plot(e))
       }
     }
     function down(e: MouseEvent) {
       if (s.pause) return
+      if (e.button === 2 && s.hero) {
+        cmd('guard', { j: 1 })
+        return
+      }
       if (e.button === 2) {
         drag = true
         px = e.clientX
@@ -345,18 +614,36 @@ function Play() {
       if (s.tool === 'March') {
         cmd('march', p)
         s.tool = ''
-      } else if (s.tool) cmd('build', { ...p, value: s.tool })
-      else {
+      } else if (s.tool) {
+        s.anchor = p
+        s.cursor = p
+      } else {
         s.selection = p
         s.panel = ''
       }
       update()
     }
-    function up() {
+    function up(e: MouseEvent) {
       drag = false
+      if (s.hero && e.button === 2) cmd('guard', { j: 0 })
+      if (!s.anchor || e.button !== 0) return
+      const a = s.anchor
+      s.anchor = null
+      if (e.target === canvas && s.tool && !s.pause && !s.hero) {
+        const p = plot(e)
+        s.cursor = null
+        cmd('build', { ...a, endX: p.x, endZ: p.z, value: s.tool, j: s.vertical ? 1 : 0 })
+      }
+      update()
     }
     function wheel(e: WheelEvent) {
       if (!s.hero && !s.pause) s.zoom = T.MathUtils.clamp(s.zoom + e.deltaY * 0.025, 10, 76)
+    }
+    canvas.onmouseleave = () => {
+      if (s.cursor && !s.anchor) {
+        s.cursor = null
+        update()
+      }
     }
     canvas.onmousemove = move
     canvas.onmousedown = down
@@ -364,7 +651,12 @@ function Play() {
     canvas.onwheel = wheel
     canvas.oncontextmenu = (e) => e.preventDefault()
     return () => {
-      canvas.onmousemove = canvas.onmousedown = canvas.onwheel = canvas.oncontextmenu = null
+      canvas.onmouseleave =
+        canvas.onmousemove =
+        canvas.onmousedown =
+        canvas.onwheel =
+        canvas.oncontextmenu =
+          null
       window.removeEventListener('mouseup', up)
     }
   }, [camera, canvas])
@@ -372,7 +664,7 @@ function Play() {
   for (let i = cx - 2; i <= cx + 2; i++)
     for (let j = cz - 2; j <= cz + 2; j++)
       if (Math.abs(cx - i) + Math.abs(cz - j) < 4)
-        tiles.push(<Tile key={i + ',' + j} x={i} z={j} seed={w.seed} />)
+        tiles.push(<Tile key={i + ',' + j} x={i} z={j} seed={mapSeed(w)} cleared={clearing(i, j)} />)
   const v = w.v[s.seat]
   return (
     <>
@@ -417,18 +709,7 @@ function Play() {
         </Suspense>
       ) : (
         <>
-          <group ref={overlay}>
-            <mesh rotation-x={-Math.PI / 2}>
-              <planeGeometry args={[2.87, 2.87]} />
-              <meshBasicMaterial color="#ffef98" transparent opacity={s.tool ? 0.54 : 0.17} />
-            </mesh>
-          </group>
-          {s.tool && (
-            <gridHelper
-              position={[snap(s.focus.x) + 1.5, 1.08, snap(s.focus.z) + 1.5]}
-              args={[90, 30, '#dfbf79', '#ddc88c']}
-            />
-          )}
+          <Sites />
         </>
       )}
     </>

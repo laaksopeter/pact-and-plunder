@@ -1,5 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs'
-import { act, realm, tick, chunk, type World, type Point, type Command } from './world'
+import { act, realm, step, migrate, parcel, chunk, type World, type Point, type Command } from './world'
 
 let ctx: AudioContext | undefined
 export function unlock() {
@@ -126,6 +126,11 @@ export const s = {
   hero: false,
   weapon: 'Sword',
   tool: '',
+  vertical: false,
+  cursor: null as Point | null,
+  anchor: null as Point | null,
+  selectedLot: { x: 0, z: 0 },
+  atlas: { x: 0, z: 0 },
   selection: null as Point | null,
   focus: { x: -18, z: 0 },
   yaw: 0.44,
@@ -167,6 +172,8 @@ db()
   })
   .catch(() => toast('Local storage unavailable'))
 export function center(p: Point) {
+  s.cursor = s.anchor = null
+  s.tool = ''
   s.focus = { x: p.x, z: p.z }
   s.selection = null
   s.panel = ''
@@ -182,12 +189,16 @@ export function resetView() {
   center(s.w.v[s.seat] || s.w.v[0])
 }
 export function pause() {
+  if (s.hero) cmd('guard', { j: 0 })
+  s.anchor = null
   s.pause = !s.pause
   s.panel = ''
   document.exitPointerLock?.()
   update()
 }
 export function toggleHero() {
+  if (s.hero) cmd('guard', { j: 0 })
+  s.cursor = s.anchor = null
   s.hero = !s.hero
   s.tool = ''
   s.panel = ''
@@ -280,7 +291,7 @@ export function cmd(type: string, extra: Omit<Command, 'type'> = {}) {
   if (type !== 'move') update()
 }
 function connect(hosting: boolean) {
-  const name = 'pact-plunder-v1-' + s.code
+  const name = 'pact-plunder-v2-' + s.code
   const p = (peer = hosting ? new Peer(name, options()) : new Peer(options()))
   s.online = 'Connecting…'
   p.on('error', (err) => {
@@ -313,6 +324,15 @@ function connect(hosting: boolean) {
     })
     c.on('data', (packet: any) => {
       if (peer !== p) return
+      if (packet.motion) {
+        if (s.started) {
+          s.w.units = packet.units
+          s.w.bolts = packet.bolts
+          s.w.citizens = packet.citizens
+          s.w.frame = packet.frame
+        }
+        return
+      }
       const before = s.w.seq
       s.w = packet.w
       s.claims = packet.claims
@@ -349,16 +369,16 @@ function connect(hosting: boolean) {
         }
         const seat = Object.keys(s.claims).find((k) => s.claims[+k] === c.peer)
         if (!s.started || seat === undefined || !data.c || typeof data.c.type !== 'string') return
-        const { type, x, z, value, j } = data.c
+        const { type, x, z, value, j, endX, endZ } = data.c
         if (
-          [x, z].some(
+          [x, z, endX, endZ].some(
             (n) => n !== undefined && (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER),
           ) ||
           (value !== undefined && typeof value !== 'string') ||
           (j !== undefined && !Number.isInteger(j))
         )
           return
-        act(s.w, +seat, { type, x, z, value, j })
+        act(s.w, +seat, { type, x, z, value, j, endX, endZ })
         dirty = true
         update()
       })
@@ -373,7 +393,8 @@ function connect(hosting: boolean) {
 }
 export function host(w: World) {
   close()
-  s.w = w
+  s.w = migrate(w)
+  for (const v of s.w.v) v.hero.block = false
   s.claims[0] = 'host'
   s.code = Array.from(crypto.getRandomValues(new Uint8Array(4)), (n) =>
     String.fromCharCode(65 + (n % 26)),
@@ -412,13 +433,20 @@ setInterval(() => {
 setInterval(() => {
   if (s.screen !== 'game' || s.guest || (s.pause && !peers.length)) return
   const seq = s.w.seq
-  tick(s.w)
-  if (s.w.seq !== seq) sound(s.w.sound)
-  if (s.w.events.some((e) => e.kind === 'Wildfire')) sound('fire')
-  if (s.w.time % 30 === 0) void save(true)
-  broadcast()
-  update()
-}, 1000)
+  step(s.w)
+  if (s.w.frame % 5 === 0) {
+    if (s.w.seq !== seq) sound(s.w.sound)
+    if (s.w.events.some((e) => e.kind === 'Wildfire')) sound('fire')
+    if (s.w.time % 30 === 0) void save(true)
+    broadcast()
+    update()
+  } else {
+    if (s.w.seq !== seq) update()
+    for (const c of peers)
+      if (c.open && c.dataChannel.bufferedAmount < 100000)
+        c.send({ motion: true, units: s.w.units, bolts: s.w.bolts, citizens: s.w.citizens, frame: s.w.frame })
+  }
+}, 200)
 window.addEventListener('pagehide', () => {
   if (s.screen === 'game' && !s.guest) void save(true)
 })

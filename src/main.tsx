@@ -36,12 +36,19 @@ import {
   Compass,
   Settings,
   Flame,
+  MapPin,
+  RotateCw,
+  Pickaxe,
+  Skull,
 } from 'lucide-react'
 import '@fontsource/cinzel/latin-700.css'
 import '@fontsource/cinzel/latin-600.css'
 import '@fontsource/alegreya/latin-400.css'
 import './style.css'
 import { Scene } from './Scene'
+import { Builder, Town, Atlas, ToolTray, rotate, landMap, selectTool } from './Planning'
+import { stats, lot, decode, served, connected, zones } from './world'
+import './planning.css'
 import {
   s,
   subscribe,
@@ -83,6 +90,8 @@ function go(page: string) {
   update()
 }
 function panel(page: string) {
+  s.anchor = s.cursor = null
+  if (page === 'Land' && s.panel !== 'Land') return landMap()
   s.panel = s.panel === page ? '' : page
   s.selection = null
   s.tool = ''
@@ -351,21 +360,36 @@ function Guide() {
         WASD pans, Q / E or right drag orbits, and the wheel zooms. Click a plot to inspect it. Tab switches
         open seats. Use the compass to return home.
       </p>
+      <h3>Land and construction</h3>
+      <p>
+        Press L to survey land. A plus marks a neighboring plot for sale. B opens Build. Drag roads and walls
+        in straight lines or paint rectangular housing, trade and craft zones. R turns a wall. Select an
+        existing wall to rotate it. Remove clears a site.
+      </p>
       <h3>Growing a town</h3>
+      <p>
+        Every two to five seconds a zoned site near a road connected to your keep, outpost or annexed fort
+        develops. Click the population counter to change taxes and check demand. Citizens travel between
+        streets. Traders bring gold and builders repair nearby damage using timber.
+      </p>
       <p>
         Roads and a well within 11 units unlock stone homes, workshops and markets. A market within 15 and
         watchtower within 16 unlock the grand guild tier. Income arrives every six seconds.
       </p>
       <h3>Conquest</h3>
       <p>
+        Guards patrol until ordered to march. Archers provide ranged support. Wounded troops retreat to heal.
         Recruit militia, select a frontier target and march. Annex for tribute or raze for loot. Declare
-        hostility to attack a neighboring keep. A runaway ruler carries an extra 150 gold bounty.
+        hostility and launch a siege in Land. Hold the plot center for ten seconds with no defending troops
+        and destroy any keep there. A defeated village resettles. A runaway ruler carries an extra 150 gold
+        bounty.
       </p>
       <h3>Hero view · V</h3>
       <p>
         WASD to move, mouse to look, Space to jump, hold Shift to run or tap it to mount. Click to strike, F
-        to switch weapons. E fills a bucket at a well or river, douses flames, repairs a bridge, or takes gold
-        from a hostile keep. Return chests to your keep.
+        to switch weapons. Hold right click to guard. Rest between strikes to recover stamina. Buildings block
+        shots. E fills a bucket at a well or river, douses flames, repairs a bridge, or takes gold from a
+        hostile keep. Return chests to your keep.
       </p>
     </div>
   )
@@ -377,6 +401,25 @@ function Fate({ f }: { f: Fort }) {
       <p>
         {f.status} · {f.hp} / {f.max} strength
       </p>
+      <progress max={f.max} value={f.hp} />
+      {f.status === 'Active' && (
+        <p>
+          {s.w.units.filter((u) => u.post === f.id).length || (!f.mustered ? Math.ceil(f.max / 67) : 0)}{' '}
+          defenders · {s.w.units.filter((u) => u.owner === s.seat && distance(u, f) < 22).length} friendly
+          nearby
+        </p>
+      )}
+      {['Annexed', 'Ruins'].includes(f.status) && s.w.land[lot(f)] === s.seat && (
+        <button
+          className="primary wide"
+          onClick={() => {
+            center(f)
+            panel('Build')
+          }}
+        >
+          Develop plot
+        </button>
+      )}
       {f.status === 'Annexed' && f.owner === s.seat && (
         <button
           onClick={() => {
@@ -395,7 +438,9 @@ function Fate({ f }: { f: Fort }) {
       )}
       {f.status === 'Defeated' && f.owner === s.seat && (
         <>
-          <p>The garrison has surrendered. Choose its fate.</p>
+          <p>
+            Victory! Both choices grant this plot. Annex for regular income or raze for loot and a clear site.
+          </p>
           <button className="primary wide" onClick={() => cmd('fate', { value: f.id, j: 1 })}>
             Annex · +14 gold / +7 timber
           </button>
@@ -418,18 +463,27 @@ function Inspector({ p }: { p: Point }) {
     i = s.seat,
     b = w.buildings.find((b) => distance(p, b) < 0.1),
     f = Object.values(w.forts).find((f) => distance(f, p) < 5)
-  if (f) return <Fate f={f} />
+  if (f && (!b || f.status !== 'Ruins')) return <Fate f={f} />
   if (!b)
     return (
       <>
-        <h3>Open plot</h3>
+        <h3>
+          {w.land[lot(p)] === i ? 'Your land' : w.land[lot(p)] === undefined ? 'Unclaimed' : 'Occupied'}
+        </h3>
         <p>
           Grid {p.x}, {p.z}
         </p>
-        <button onClick={() => panel('Build')}>
-          <Hammer />
-          Build
-        </button>
+        {w.land[lot(p)] === i ? (
+          <button onClick={() => panel('Build')}>
+            <Hammer />
+            Build
+          </button>
+        ) : (
+          <button onClick={() => landMap(p)}>
+            <MapPin />
+            Survey plot
+          </button>
+        )}
       </>
     )
   return (
@@ -438,7 +492,7 @@ function Inspector({ p }: { p: Point }) {
       <p>
         {w.v[b.owner].name} · {b.hp}% integrity
       </p>
-      {['House', 'Market', 'Workshop'].includes(b.kind) && (
+      {!b.planned && ['House', 'Market', 'Workshop'].includes(b.kind) && (
         <>
           <h3>
             Tier {b.tier} · {['Timber', 'Stone', 'Grand Guild'][b.tier - 1]}
@@ -449,6 +503,31 @@ function Inspector({ p }: { p: Point }) {
             </p>
           ))}
         </>
+      )}
+      {b.planned && (
+        <p>
+          {served(b, connected(w, b.owner))
+            ? 'Scheduled for development'
+            : 'Waiting for a road connected to the keep or an outpost'}
+        </p>
+      )}
+      {b.owner === i && b.kind === 'Wall' && (
+        <button className="wide" onClick={rotate}>
+          <RotateCw />
+          Rotate wall · {b.turn ? 'N–S' : 'E–W'}
+        </button>
+      )}
+      {b.owner === i && b.kind !== 'Keep' && !b.public && (
+        <button
+          className="wide"
+          onClick={() => {
+            cmd('build', { ...p, value: 'Remove' })
+            panel('')
+          }}
+        >
+          <Pickaxe />
+          Remove
+        </button>
       )}
       {b.kind === 'Keep' && b.owner === i && (
         <button
@@ -470,52 +549,38 @@ function Contents() {
     v = w.v[i],
     n = w.units.filter((u) => u.owner === i).length
   switch (s.panel) {
+    case 'Town':
+      return <Town />
     case 'Build':
-      return (
-        <>
-          <p>Choose a structure, then click a grid square. Esc cancels.</p>
-          {Object.entries(prices).map(([k, c]) => (
-            <button
-              className="slot"
-              key={k}
-              onClick={() => {
-                s.panel = ''
-                s.tool = k
-                update()
-              }}
-            >
-              {k}
-              <small>
-                {c} <Coins /> {Math.ceil(c / 4)} <Trees />
-              </small>
-            </button>
-          ))}
-          <label>Town ledger</label>
-          {w.buildings
-            .filter((b) => b.owner === i && !['Road', 'Bridge'].includes(b.kind))
-            .map((b, index) => (
-              <button
-                className="slot"
-                key={index}
-                onClick={() => {
-                  center(b)
-                  s.selection = b
-                  update()
-                }}
-              >
-                {b.kind}
-                <small>Tier {b.tier}</small>
-              </button>
-            ))}
-        </>
-      )
+      return <Builder />
     case 'Militia':
       return (
         <>
-          <p>{n} militia under your command.</p>
+          <p>
+            {n} troops · {w.units.filter((u) => u.owner === i && u.role === 'Archer').length} archers
+          </p>
+          <small>
+            {Array.from(new Set(w.units.filter((u) => u.owner === i).map((u) => u.state || 'Ready')))
+              .map(
+                (st) => st + ' ' + w.units.filter((t) => t.owner === i && (t.state || 'Ready') === st).length,
+              )
+              .join(' · ')}
+          </small>
+          <p>
+            Patrol defends your village. March orders the company to a destination. Wounded soldiers withdraw
+            for treatment.
+          </p>
           <button className="wide" disabled={v.gold < 40} onClick={() => cmd('recruit')}>
             <Plus />
             Recruit · 40 gold
+          </button>
+          <button className="wide" disabled={v.gold < 60} onClick={() => cmd('recruit', { value: 'Archer' })}>
+            <Plus />
+            Archer · 60 gold
+          </button>
+          <button className="wide" onClick={() => cmd('patrol')}>
+            <Shield />
+            Patrol village
           </button>
           <button
             className="wide"
@@ -537,7 +602,7 @@ function Contents() {
     case 'Frontier':
       return (
         <>
-          <p>Scout a stronghold to send your militia.</p>
+          <p>Scout a stronghold to send your militia. Both victory choices unlock the surrounding plot.</p>
           {Object.values(w.forts)
             .sort((a, b) => distance(v, a) - distance(v, b))
             .map((f) => (
@@ -657,11 +722,13 @@ function HUD() {
     h = v.hero
   const buttons = [
     ['Build', Hammer],
+    ['Land', MapPin],
     ['Militia', Swords],
     ['Frontier', Map],
     ['Diplomacy', Handshake],
     ['Events', CloudLightning],
   ] as const
+  const census = stats(w, i)
   const f = Object.values(w.forts).find((t) => t.status === 'Defeated' && t.owner === i)
   return (
     <div className="hud">
@@ -679,6 +746,18 @@ function HUD() {
             <Trees />
             {v.wood} <small>+{gain.wood}</small>
           </span>
+          <button
+            className="plain"
+            title="Town economy"
+            aria-label="Town economy"
+            onClick={() => {
+              if (!s.hero) panel('Town')
+            }}
+          >
+            <Users />
+            {census.pop}
+            <small>{census.jobs} jobs</small>
+          </button>
           <span>
             <Swords />
             {w.units.filter((u) => u.owner === i).length}
@@ -706,16 +785,30 @@ function HUD() {
           Day {1 + Math.floor(w.time / 180)} · {w.news}
         </div>
         {threat(w) >= 0 && <div>♛ Crown bounty · {w.v[threat(w)].name}</div>}
-        {w.events.slice(0, 3).map((e, k) => (
-          <button key={k} onClick={() => center(e)}>
-            {e.kind} · {w.v[e.owner].name} · {e.end - w.time}s
+        {Object.entries(w.sieges).map(([id, b]) => (
+          <button key={id} onClick={() => center(decode(id))}>
+            Siege · {w.v[b.by].name} · {b.progress} / 10 s
           </button>
         ))}
+        {w.events
+          .filter((e, i, a) => a.findIndex((t) => t.owner === e.owner && t.kind === e.kind) === i)
+          .slice(0, 3)
+          .map((e, k) => (
+            <button key={k} onClick={() => center(e)}>
+              {e.kind} · {w.v[e.owner].name} · {e.end - w.time}s
+            </button>
+          ))}
         {f && !s.hero && <button onClick={() => viewFort(f)}>Decide fate · {f.name}</button>}
       </div>
       {s.hero ? (
         <>
           <div className="aim">+</div>
+          <div className="heroStatus">
+            <small>
+              {h.block ? 'Guarding' : 'Stamina'} · {h.energy ?? 100}
+            </small>
+            <progress value={h.energy ?? 100} max="100" />
+          </div>
           <div className="bottom bar">
             HP {h.hp} · {h.mounted ? 'Mounted' : 'On foot'} · {h.carry || s.weapon}　 F Weapon　 E Interact　
             V Lord View
@@ -723,7 +816,8 @@ function HUD() {
         </>
       ) : (
         <>
-          {(s.panel || s.selection) && (
+          {s.panel === 'Land' && <Atlas scout={viewFort} />}
+          {s.panel !== 'Land' && (s.panel || s.selection) && (
             <aside className="frame">
               <button className="plain close" title="Close" onClick={() => panel('')}>
                 <X />
@@ -732,11 +826,7 @@ function HUD() {
               <Contents />
             </aside>
           )}
-          {s.tool && (
-            <button className="tool" onClick={() => panel('')}>
-              {s.tool} · Click a plot <X />
-            </button>
-          )}
+          {s.tool && <ToolTray />}
           <div className="bottom bar">
             {buttons.map(([label, Icon]) => (
               <button key={label} aria-pressed={s.panel === label} onClick={() => panel(label)}>
@@ -771,6 +861,9 @@ function App() {
         e.preventDefault()
         cycle()
       }
+      if (!s.hero && e.code === 'KeyR') rotate()
+      if (!s.hero && e.code === 'KeyB') panel('Build')
+      if (!s.hero && e.code === 'KeyL') panel('Land')
       if (e.code === 'KeyV') toggleHero()
       if (s.hero && e.code === 'KeyF') {
         s.weapon = s.weapon === 'Sword' ? 'Bow' : 'Sword'
