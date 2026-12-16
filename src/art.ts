@@ -1,5 +1,6 @@
+import { region } from './economy'
 import * as T from 'three'
-import { rng, terrain, mapSeed, colors, type World, type Point } from './world'
+import { cottages, defenders, rng, terrain, mapSeed, colors, type World, type Point } from './world'
 const stone = '#bfa991',
   slate = '#283e52',
   dark = '#443131',
@@ -71,15 +72,29 @@ export class Batch {
     temp.updateMatrix()
     this.data.get(key)!.push([temp.matrix.clone(), new T.Color(color)])
   }
-  group() {
+  group(sector = 0) {
     const group = new T.Group()
-    for (const [key, items] of this.data) {
-      const mesh = new T.InstancedMesh(shapes[key], material(key), items.length)
-      items.forEach(([m, c], i) => {
-        mesh.setMatrixAt(i, m)
-        mesh.setColorAt(i, c)
-      })
-      group.add(mesh)
+    // Keep each batch's bounding sphere local, so a single visible roof
+    // doesn't force the renderer to draw every other district.
+    for (const [key, all] of this.data) {
+      const bins = new Map<number, typeof all>()
+      if (!sector || all.length < 40) bins.set(0, all)
+      else
+        for (const item of all) {
+          const e = item[0].elements
+          const id = Math.floor(e[12] / sector) * 1024 + Math.floor(e[14] / sector)
+          const bin = bins.get(id)
+          if (bin) bin.push(item)
+          else bins.set(id, [item])
+        }
+      for (const items of bins.values()) {
+        const mesh = new T.InstancedMesh(shapes[key], material(key), items.length)
+        items.forEach(([m, c], i) => {
+          mesh.setMatrixAt(i, m)
+          mesh.setColorAt(i, c)
+        })
+        group.add(mesh)
+      }
     }
     return group
   }
@@ -180,7 +195,7 @@ export class Batch {
   house(x: number, y: number, z: number, s: number, t = 1, craft = false) {
     this.add('shadow', '#282522', x + s * 0.34, y + 0.057, z - s * 0.2, s * 2.69, 0.018, s * 1.9, 0.32)
     const a = this.add.bind(this),
-      h = s * (0.73 + t * 0.28),
+      h = s * (1.12 + t * 0.34),
       c = t === 3 ? slate : craft ? '#733627' : '#aa4324'
     a('box', t > 1 ? stone : '#edc78e', x, y + h / 2, z, 1.48 * s, h, 1.18 * s)
     for (const dx of [-0.69, 0, 0.69])
@@ -192,7 +207,7 @@ export class Batch {
       a('lit', gold, x + dx * 0.75 * s, y + h * 0.58, z, 0.04 * s, s * 0.26, 0.29 * s)
     }
     a('box', wood, x, y + h + 0.31 * s, z, 0.84 * s, 0.84 * s, 1.19 * s, 0, Math.PI / 4)
-    a('box', dark, x, y + 0.26 * s, z + 0.65 * s, 0.36 * s, 0.56 * s, 0.08 * s)
+    a('box', dark, x, y + 0.55 * s, z + 0.65 * s, 0.52 * s, 1.1 * s, 0.08 * s)
     a('box', '#856559', x + 0.41 * s, y + h + 0.59 * s, z - 0.28 * s, 0.23 * s, 0.95 * s, 0.26 * s)
     if (t === 3) this.flag(x, y + h + 0.8 * s, z, 1.2 * s)
   }
@@ -410,13 +425,23 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
         type = r()
       if (clear.some(([a, b, radius]) => Math.abs(x + dx - a) < radius && Math.abs(z + dz - b) < radius))
         continue
-      if (chance < 0.132) b.tree(x + dx, y, z + dz, h, type < 0.12 ? 2 : type < 0.5 ? 0 : 1)
-      else if (chance < 0.167) b.add('rock', '#7c796d', x + dx, y, z + dz, 1 + dx, y > 1 ? 1.5 : 0.8, 1 + dz)
+      const area = region(seed, { x, z })
+      const trees =
+        area === 'Forest'
+          ? 0.224
+          : area === 'Farmland'
+            ? 0.055
+            : area === 'Highlands' || area === 'Mountains'
+              ? 0.06
+              : 0.108
+      if (chance < trees) b.tree(x + dx, y, z + dz, h, type < 0.12 ? 2 : type < 0.5 ? 0 : 1)
+      else if (chance < trees + (['Highlands', 'Mountains'].includes(area) ? 0.09 : 0.024))
+        b.add('rock', '#7c796d', x + dx, y, z + dz, 1 + dx, y > 1 ? 1.5 : 0.8, 1 + dz)
     }
   geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
   geo.setAttribute('color', new T.Float32BufferAttribute(col, 3))
   geo.computeVertexNormals()
-  const group = b.group()
+  const group = b.group(24)
   group.add(new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, flatShading: true })))
   return group
 }
@@ -466,9 +491,9 @@ export function town(w: World, center: Point) {
       b.flag(x, y + 3, z, 1.8, c)
       b.add('box', c, x + 0.55, y + 0.86, z + 0.86, 0.34, 0.8, 0.07)
     } else if (k === 'Keep') {
-      b.house(x, y, z, 2, 2)
+      b.house(x, y, z, 2.18, 2)
       for (const dx of [-1.8, 1.8])
-        for (const dz of [-1.66, 1.66]) b.tower(x + dx, y, z + dz, dz > 0 ? 2.6 : 3.6, 1.2, c)
+        for (const dz of [-1.66, 1.66]) b.tower(x + dx, y, z + dz, dz > 0 ? 3.5 : 4.7, 1.32, c)
       b.wall(x, y, z - 1.7, 3.5, 2)
       b.flag(x, y + 4, z, 2, c)
       for (const dx of [-1.8, 1.8]) b.wall(x + dx, y, z, 3.2, 1.8, true)
@@ -476,9 +501,6 @@ export function town(w: World, center: Point) {
         !w.buildings.some((t) => t !== a && Math.hypot(x + dx - t.x, z + dz - t.z) < r)
       if (open(3.8, 2.8)) b.horse(x + 3.8, y, z + 2.8)
       if (open(-4.4, -1.8)) b.cart(x - 4.4, y, z - 1.8)
-      if (open(-9, -6, 3.1))
-        for (let j = 0; j < 9; j++)
-          b.add('box', j % 2 ? '#d2a046' : '#bd842f', x - 10 + j * 0.41, y + 0.15, z - 6, 0.37, 0.3, 4)
       for (const [dx, dz] of [
         [-9, 5],
         [9, -5],
@@ -493,8 +515,101 @@ export function town(w: World, center: Point) {
       b.add('shaft', '#367885', x, y + 0.98, z, 1.12, 0.04, 1.12)
       for (const dx of [-0.65, 0.65]) b.add('box', wood, x + dx, y + 1.3, z, 0.12, 1.35, 0.12)
       b.add('roof', slate, x, y + 2, z, 1.8, 0.63, 1.75)
-    } else if (k === 'Wall') b.wall(x, y, z, 3, 2, !!a.turn)
-    else if (k === 'Watchtower') b.tower(x, y, z, 3.5, 1.63, c)
+    } else if (k === 'Farm') {
+      b.add('box', '#724a2c', x, y + 0.05, z, 2.95, 0.12, 2.95)
+      for (let j = -3; j <= 3; j++)
+        for (let n = -3; n <= 3; n++)
+          b.add(
+            'box',
+            (j + n) % 3 ? '#e9b942' : '#ffc855',
+            x + j * 0.4,
+            y + 0.26,
+            z + n * 0.4,
+            0.29,
+            0.38 + 0.1 * Math.cos(j + z + n),
+            0.42,
+          )
+      for (const q of [-1.38, 1.38]) b.add('box', wood, x, y + 0.28, z + q, 3, 0.12, 0.1)
+    } else if (k === 'Ditch') {
+      b.add('box', '#66503a', x, y + 0.06, z, 3, 0.14, 2.6)
+      b.add('box', '#367e87', x, y + 0.14, z, 3, 0.05, 1)
+      for (const q of [-0.72, 0.72]) b.add('box', '#937a50', x, y + 0.19, z + q, 3, 0.29, 0.45)
+    } else if (k === 'Gate') {
+      const part = (offset: number, dy: number, sx: number, sy: number, sz: number, color: string) => {
+        b.add(
+          'box',
+          color,
+          x + (a.turn ? 0 : offset),
+          y + dy,
+          z + (a.turn ? offset : 0),
+          a.turn ? sz : sx,
+          sy,
+          a.turn ? sx : sz,
+        )
+      }
+      part(0, 0.036, 3, 0.07, 2.85, '#c69e68')
+      for (const q of [-1.25, 1.25]) {
+        part(q, 1.49, 0.5, 2.98, 0.76, stone)
+        part(q, 3.04, 0.63, 0.36, 0.89, slate)
+      }
+      part(0, 2.79, 3, 0.47, 0.74, t === 2 ? slate : stone)
+      for (let j = -3; j <= 3; j++)
+        part(j * 0.29, a.open ? 2.79 : 1.32, 0.18, a.open ? 0.83 : 2.64, 0.37, wood)
+      for (const q of [0.4, 2.24]) part(0, a.open ? 2.42 : q, 2.14, 0.16, 0.47, dark)
+      part(0, 3.21, 1, 0.45, 0.55, a.open ? '#518b67' : red)
+      b.flag(x, y + 3.15, z, 1.52, c)
+    } else if (k === 'Wall') {
+      if (a.corner) {
+        b.add('box', stone, x, y + 1.39, z, 2.98, 2.78, 2.98)
+        b.add('box', t === 2 ? slate : '#90796d', x, y + 2.78, z, 3, 0.32, 3)
+        for (const dx of [-1.18, 1.18])
+          for (const dz of [-1.18, 1.18]) b.add('box', stone, x + dx, y + 3.1, z + dz, 0.52, 0.59, 0.52)
+        b.flag(x, y + 2.94, z, 1.86, c)
+      } else b.wall(x, y, z, 3, t === 2 ? 3 : 2.5, !!a.turn)
+    } else if (k === 'Quarry' || k === 'Mine') {
+      b.add('box', '#76645a', x, y + 0.1, z, 2.78, 0.23, 2.74)
+      for (let j = 0; j < 7; j++)
+        b.add(
+          'rock',
+          k === 'Mine' ? '#4e4b4a' : '#b6ab92',
+          x + Math.cos(j) * 0.79,
+          y + 0.54,
+          z + Math.sin(j) * 0.76,
+          1.28,
+          1.5 + Math.sin(j + 1),
+          1.28,
+        )
+      if (k === 'Mine') {
+        b.add('box', dark, x, y + 0.83, z + 0.98, 1.18, 1.62, 0.53)
+        for (const dx of [-0.72, 0.72]) b.add('box', wood, x + dx, y + 0.86, z + 1.19, 0.25, 1.71, 0.34)
+        b.add('box', wood, x, y + 1.77, z + 1.19, 1.84, 0.26, 0.45)
+        b.add('lit', gold, x + 0.69, y + 1.44, z + 1.42, 0.17, 0.25, 0.17)
+      }
+    } else if (k === 'Mill') {
+      b.add('shaft', '#e3cfaa', x, y + 1.68, z, 2.13, 3.36, 2.13)
+      b.add('spire', red, x, y + 4, z, 2.56, 1.74, 2.56)
+      for (let j = 0; j < 4; j++) {
+        const theta = (j * Math.PI) / 2 + 0.55
+        b.add(
+          'box',
+          '#e8d3a2',
+          x - Math.sin(theta) * 0.77,
+          y + 2.63 + Math.cos(theta) * 0.77,
+          z + 1.23,
+          0.32,
+          1.31,
+          0.1,
+          0,
+          theta,
+        )
+      }
+      b.add('box', dark, x, y + 2.63, z + 1.23, 0.34, 0.34, 0.28)
+    } else if (k === 'Shelter') {
+      b.add('box', stone, x, y + 0.99, z, 2.45, 1.98, 2.2)
+      b.add('roof', '#456152', x, y + 2.2, z, 2.89, 1.23, 2.84)
+      b.add('box', dark, x, y + 0.89, z + 1.12, 1, 1.78, 0.14)
+      for (const q of [-1, 1]) b.add('box', '#79d6cb', x + q * 0.87, y + 1.3, z + 1.13, 0.42, 0.5, 0.12)
+    } else if (k === 'Watchtower') b.tower(x, y, z, 3.5, 1.63, c)
     else if (k === 'Bridge') {
       b.add('box', t === 3 ? stone : wood, x, 0.88, z, 3.01, 0.47, 2.8)
       for (const dz of [-1.3, 1.3]) {
@@ -502,10 +617,20 @@ export function town(w: World, center: Point) {
         b.add('shaft', t === 3 ? stone : wood, x, 0.55, z + dz, 0.47, 2.34, 0.5)
       }
     } else {
-      b.house(x, y, z, 1.26, t, k === 'Workshop')
+      b.house(x, y, z, 1.48, t, k === 'Workshop' || k === 'Smithy')
+      if (k === 'Smithy') {
+        b.add('box', '#534843', x + 0.68, y + 1.89, z - 0.51, 0.65, 3.78, 0.65)
+        b.add('lit', '#ff752e', x + 0.68, y + 3.78, z - 0.51, 0.45, 0.08, 0.45)
+      }
+      if (k === 'Woodlot')
+        for (let j = 0; j < 4; j++)
+          b.add('box', j % 2 ? wood : '#af7541', x - 0.64, y + 0.15 + j * 0.25, z + 1.12, 1.28, 0.23, 0.36)
+      if (k === 'Weaver')
+        for (let j = -2; j <= 2; j++)
+          b.add('box', j % 2 ? '#627aac' : '#c0656a', x + j * 0.42, y + 1.95, z + 1.1, 0.4, 0.78, 0.15)
       if (k === 'Market')
         for (let i = -3; i <= 3; i++)
-          b.add('box', i % 2 ? red : '#ffdfa3', x + i * 0.29, y + 1.12, z + 1.3, 0.29, 0.1, 1, 0, 0, 0.27)
+          b.add('box', i % 2 ? red : '#ffdfa3', x + i * 0.29, y + 1.87, z + 1.27, 0.29, 0.1, 1, 0, 0, 0.27)
     }
   }
   for (const f of Object.values(w.forts)) {
@@ -524,14 +649,15 @@ export function town(w: World, center: Point) {
       b.wall(x, y, z + dx, 6, 1.85)
       for (const dz of [-3, 3]) b.tower(x + dx, y, z + dz, 2.8, 1.45, c, f.max > 100)
     }
+    for (const h of cottages(f)) b.house(h.x, height(h.x, h.z), h.z, 1.43, h.tier)
     if (f.max > 150) b.tower(x, y, z, 5, 2.35, c)
     else b.house(x, y, z, 1.7, 2)
     b.flag(x, y + 3, z, 2, c)
     b.add('box', gold, x, y + 0.5, z + 2, 1.2, 0.83, 0.77)
     if (f.status === 'Active' && !f.mustered)
-      for (let j = 0; j < Math.ceil(f.max / 67); j++) b.person(x - 2 + j, y, z + 4, c)
+      for (let j = 0; j < defenders(f); j++) b.person(x - 2 + j, y, z + 4, c)
     if (f.status === 'Annexed') b.cart(x - 4, y, z + 1)
   }
   for (const p of w.rocks) b.add('rock', '#665e53', p.x, height(p.x, p.z) + 0.3, p.z, 2, 2, 2)
-  return b.group()
+  return b.group(18)
 }

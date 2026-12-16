@@ -259,3 +259,88 @@ progress {
     font-size: 11px;
   }
 }
+
+.tabs,
+.stocks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin: 8px 0 12px;
+}
+.tabs button {
+  font-size: 12px;
+  padding: 6px 2px;
+}
+.tabs [aria-pressed='true'] {
+  background: #725533;
+  border-color: #e7c182;
+  color: #fff4ce;
+}
+.stocks > div {
+  background: #ffffff09;
+  border: 1px solid #daba7536;
+  padding: 6px 8px;
+  text-transform: capitalize;
+  color: #c5d6d5;
+  border-radius: 5px;
+}
+.stocks strong {
+  display: block;
+  color: #ffda8d;
+  font-size: 19px;
+}
+.stocks span {
+  font-size: 15px;
+  color: #95e3b5;
+}
+.hud .bad,
+.stocks .bad {
+  color: #ffac8a;
+}
+.hud aside p {
+  line-height: 1.27;
+}
+.hud aside button {
+  white-space: normal;
+}
+.hud .row.equal button {
+  flex: 1;
+  padding-inline: 6px;
+}
+.hud aside select {
+  padding: 7px;
+  font-size: 16px;
+  width: 100%;
+}
+.hud aside .slot {
+  font-size: 14px;
+  text-align: left;
+}
+.hud aside .slot small {
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.hud aside .note {
+  color: #f8d78d;
+  background: #d3ad5414;
+  padding: 8px 10px;
+  border-left: 2px solid #cea350;
+}
+
+@media (max-width: 1150px) {
+  .top small {
+    display: none;
+  }
+}
+@media (max-width: 930px) {
+  .top .row.bar {
+    gap: 7px;
+  }
+  .top .plain {
+    font-size: 14px;
+  }
+  .top .bar {
+    font-size: 15px;
+    padding-inline: 8px;
+  }
+}

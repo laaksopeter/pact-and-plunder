@@ -250,11 +250,25 @@ function options() {
     iceServers.push({ urls: s.turn, username: s.username, credential: s.credential })
   return { config: { iceServers } }
 }
+// Each reliable ordered channel needs its own baseline. Skip unchanged terrain
+// and courts, including on frequent position updates, without starving new peers.
+const baselines = new WeakMap<DataConnection, { buildings: string; forts: string }>()
 function broadcast() {
   dirty = false
+  if (!peers.length) return
+  const { buildings, forts, ...state } = s.w
+  const next = { buildings: JSON.stringify(buildings), forts: JSON.stringify(forts) }
   for (const c of peers)
-    if (c.open && c.dataChannel.bufferedAmount < 200000)
-      c.send({ w: s.w, claims: s.claims, started: s.started })
+    if (c.open && c.dataChannel.bufferedAmount < 200000) {
+      const old = baselines.get(c)
+      const w = {
+        ...state,
+        ...(old?.buildings === next.buildings ? {} : { buildings }),
+        ...(old?.forts === next.forts ? {} : { forts }),
+      }
+      c.send({ w, claims: s.claims, started: s.started })
+      baselines.set(c, next)
+    }
 }
 function claim(id: string, i: number) {
   if (!Number.isInteger(i) || !s.w.v[i] || s.claims[i]) return
@@ -291,7 +305,7 @@ export function cmd(type: string, extra: Omit<Command, 'type'> = {}) {
   if (type !== 'move') update()
 }
 function connect(hosting: boolean) {
-  const name = 'pact-plunder-v2-' + s.code
+  const name = 'pact-plunder-v3-' + s.code
   const p = (peer = hosting ? new Peer(name, options()) : new Peer(options()))
   s.online = 'Connecting…'
   p.on('error', (err) => {
@@ -334,7 +348,7 @@ function connect(hosting: boolean) {
         return
       }
       const before = s.w.seq
-      s.w = packet.w
+      s.w = { ...s.w, ...packet.w }
       s.claims = packet.claims
       s.started = packet.started
       const seat = Object.values(s.claims).includes(id)
@@ -430,14 +444,24 @@ export async function copyRoom() {
 setInterval(() => {
   if (!s.guest && dirty && peers.length) broadcast()
 }, 150)
+let simulatedAt = performance.now()
 setInterval(() => {
-  if (s.screen !== 'game' || s.guest || (s.pause && !peers.length)) return
-  const seq = s.w.seq
-  step(s.w)
-  if (s.w.frame % 5 === 0) {
+  const now = performance.now()
+  if (s.screen !== 'game' || s.guest || (s.pause && !peers.length)) {
+    simulatedAt = now
+    return
+  }
+  // Catch up after slow frames, with a ceiling after sleeping or minimizing.
+  const count = Math.floor((now - simulatedAt) / 200)
+  if (count < 1) return
+  simulatedAt += count * 200
+  const seq = s.w.seq,
+    second = s.w.time
+  for (let n = 0; n < Math.min(count, 10); n++) step(s.w)
+  if (s.w.time !== second) {
     if (s.w.seq !== seq) sound(s.w.sound)
     if (s.w.events.some((e) => e.kind === 'Wildfire')) sound('fire')
-    if (s.w.time % 30 === 0) void save(true)
+    if (Math.floor(s.w.time / 30) > Math.floor(second / 30)) void save(true)
     broadcast()
     update()
   } else {

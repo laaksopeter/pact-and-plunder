@@ -46,8 +46,10 @@ import '@fontsource/cinzel/latin-600.css'
 import '@fontsource/alegreya/latin-400.css'
 import './style.css'
 import { Scene } from './Scene'
-import { Builder, Town, Atlas, ToolTray, rotate, landMap, selectTool } from './Planning'
-import { stats, lot, decode, served, connected, zones } from './world'
+import { Wheat } from 'lucide-react'
+import { profiles, goods, value, work, forecast, wall, protectedBy, landInfo, gates, output } from './economy'
+import { yieldInfo, Builder, Town, Atlas, ToolTray, rotate, landMap, selectTool } from './Planning'
+import { defenders, stats, lot, decode, served, connected, zones } from './world'
 import './planning.css'
 import {
   s,
@@ -363,8 +365,10 @@ function Guide() {
       <h3>Land and construction</h3>
       <p>
         Press L to survey land. A plus marks a neighboring plot for sale. B opens Build. Drag roads and walls
-        in straight lines or paint rectangular housing, trade and craft zones. R turns a wall. Select an
-        existing wall to rotate it. Remove clears a site.
+        to form corners or paint rectangular housing, trade and craft zones. R turns a wall. Select an
+        existing wall to rotate it. Fit a gate into a straight wall or a private road under Defence. Click it
+        to open or close. An open gate allows trade and risks infiltration. Watchtowers help. Prolonged
+        closure hurts morale, income and alliances.
       </p>
       <h3>Growing a town</h3>
       <p>
@@ -374,7 +378,23 @@ function Guide() {
       </p>
       <p>
         Roads and a well within 11 units unlock stone homes, workshops and markets. A market within 15 and
-        watchtower within 16 unlock the grand guild tier. Income arrives every six seconds.
+        watchtower within 16 plus 2 stone unlock the grand guild tier. Income arrives every six seconds.
+      </p>
+      <h3>Provisions and crafts</h3>
+      <p>
+        Click food for the ledger. Feed four residents with one food each harvest. Hunger stops construction
+        and cuts taxes. Choose Trades in Build. Connect farms and mills, woodlots in forests and quarries and
+        mines on high ground. Smiths supply arms to reduce recruitment costs. Weavers produce cloth for sale.
+      </p>
+      <p>
+        Check Events for forecasts. Cover buildings with wells against fire, ditches against floods and
+        shelters against storms and quakes. Click a damaged building to repair.
+      </p>
+      <h3>Diplomacy</h3>
+      <p>
+        Trade with AI courts in Frontier. Gifts and exports build trust. Each ruler has different terms for an
+        alliance. Warlike rulers may raid a poorly defended neighbor. Allied rulers send supplies each minute.
+        Offer an alliance to friends in Diplomacy, then set up caravans. The buyer keeps at least 80 gold.
       </p>
       <h3>Conquest</h3>
       <p>
@@ -394,6 +414,86 @@ function Guide() {
     </div>
   )
 }
+function Route({ j, f }: { j?: number; f?: Fort }) {
+  const i = s.seat,
+    v = s.w.v[i],
+    route = f ? f.court.routes[i] : v.stock.routes[j!]
+  return (
+    <>
+      <label>Export every 30s</label>
+      <select
+        aria-label={'Export to ' + (f?.name ?? s.w.v[j!].name)}
+        value={route || ''}
+        onChange={(e) =>
+          f
+            ? cmd('envoy', {
+                value: f.id,
+                j: e.target.value ? goods.indexOf(e.target.value as (typeof goods)[number]) : -4,
+              })
+            : cmd('convoy', { j, value: e.target.value })
+        }
+      >
+        <option value="">No caravan</option>
+        {goods.map((k) => (
+          <option key={k} value={k}>
+            {k === 'food' ? 6 : 2} {k} for {value[k] * (k === 'food' ? 6 : 2)} gold
+          </option>
+        ))}
+      </select>
+      <p>
+        Requires open gates, a connected market, enough stock and a buyer with an 80 gold reserve. Keep 15
+        food in reserve.
+      </p>
+      {v.stock.report && <p className="note">{v.stock.report}</p>}
+    </>
+  )
+}
+function Court({ f }: { f: Fort }) {
+  const i = s.seat,
+    c = f.court,
+    p = profiles[c.nature],
+    tie = c.ties[i] || 'Neutral'
+  const send = (j: number) => cmd('envoy', { value: f.id, j })
+  return (
+    <>
+      <label>
+        {c.lord} · {c.nature}
+      </label>
+      <p>
+        {c.pop} residents · {tie} · {c.trust[i] ?? 0} trust
+      </p>
+      <p>
+        {c.nature === 'Warlike'
+          ? 'Often raids weak neighbors.'
+          : c.nature === 'Guarded'
+            ? 'May raid undefended holdings.'
+            : 'Favors peaceful trade.'}{' '}
+        {tie === 'Allied'
+          ? 'Sends ' + p.offer + ' each minute and helps repel raids.'
+          : tie === 'Hostile'
+            ? 'A truce requires 10 trust.'
+            : 'Alliance requires ' + p.need + ' trust. Trade earns 5 per shipment.'}
+      </p>
+      <div className="row equal">
+        <button onClick={() => send(-2)}>Gift 40g · +10</button>
+        {tie !== 'Allied' && (
+          <button onClick={() => send(-3)}>{tie === 'Hostile' ? 'Seek truce' : 'Propose alliance'}</button>
+        )}
+      </div>
+      {tie !== 'Hostile' && (
+        <>
+          <button className="wide" onClick={() => send(-5)}>
+            Buy {Math.floor(40 / value[p.offer])} {p.offer} · 40 gold
+          </button>
+          <Route f={f} />
+          <button className="wide" onClick={() => send(-1)}>
+            Declare war
+          </button>
+        </>
+      )}
+    </>
+  )
+}
 function Fate({ f }: { f: Fort }) {
   return (
     <>
@@ -404,9 +504,8 @@ function Fate({ f }: { f: Fort }) {
       <progress max={f.max} value={f.hp} />
       {f.status === 'Active' && (
         <p>
-          {s.w.units.filter((u) => u.post === f.id).length || (!f.mustered ? Math.ceil(f.max / 67) : 0)}{' '}
-          defenders · {s.w.units.filter((u) => u.owner === s.seat && distance(u, f) < 22).length} friendly
-          nearby
+          {s.w.units.filter((u) => u.post === f.id).length || (!f.mustered ? defenders(f) : 0)} defenders ·{' '}
+          {s.w.units.filter((u) => u.owner === s.seat && distance(u, f) < 22).length} friendly nearby
         </p>
       )}
       {['Annexed', 'Ruins'].includes(f.status) && s.w.land[lot(f)] === s.seat && (
@@ -431,10 +530,18 @@ function Fate({ f }: { f: Fort }) {
         </button>
       )}
       {f.status === 'Active' && (
-        <button onClick={() => cmd('march', { x: f.x, z: f.z })}>
-          <Swords />
-          March here
-        </button>
+        <>
+          <Court f={f} />
+          {f.court.ties[s.seat] !== 'Allied' && (
+            <>
+              <p>Marching here declares war and cancels trade.</p>
+              <button onClick={() => cmd('march', { x: f.x, z: f.z })}>
+                <Swords />
+                March here
+              </button>
+            </>
+          )}
+        </>
       )}
       {f.status === 'Defeated' && f.owner === s.seat && (
         <>
@@ -471,7 +578,7 @@ function Inspector({ p }: { p: Point }) {
           {w.land[lot(p)] === i ? 'Your land' : w.land[lot(p)] === undefined ? 'Unclaimed' : 'Occupied'}
         </h3>
         <p>
-          Grid {p.x}, {p.z}
+          Grid {p.x}, {p.z} · {landInfo(w, p)}
         </p>
         {w.land[lot(p)] === i ? (
           <button onClick={() => panel('Build')}>
@@ -492,11 +599,51 @@ function Inspector({ p }: { p: Point }) {
       <p>
         {w.v[b.owner].name} · {b.hp}% integrity
       </p>
+      {b.owner === i && b.kind === 'Gate' && b.hp > 0 && (
+        <>
+          <button className="primary wide" onClick={() => cmd('gate', { x: b.x, z: b.z })}>
+            {b.open ? 'Close gate' : 'Open gate'}
+          </button>
+          <p>
+            {b.open
+              ? 'Caravans can enter. Watchtowers within 14 m reduce infiltration.'
+              : 'Closed to traffic. Closing every gate halts trade and erodes trust every 30s.'}{' '}
+            Closed gates lower morale and taxes.
+          </p>
+        </>
+      )}
+      {b.owner === i && wall(b) && b.tier === 1 && (
+        <button className="wide" disabled={w.v[i].stock.stone < 4} onClick={() => cmd('reinforce', p)}>
+          Reinforce · 4 stone
+        </button>
+      )}
+      {b.corner && <p>Corner tower · joins adjacent walls automatically.</p>}
+      {work.includes(b.kind) && (
+        <p className="note">
+          {!served(b, connected(w, b.owner))
+            ? 'Needs a connected road'
+            : ['Farm', 'Woodlot', 'Mine', 'Quarry'].includes(b.kind)
+              ? yieldInfo(b.kind, b)
+              : b.kind === 'Smithy'
+                ? '2 ore + 2 timber → 1 arms'
+                : b.kind === 'Mill'
+                  ? '+3 food for up to two farms'
+                  : '1 surplus food → 1 cloth'}
+        </p>
+      )}
+      {!b.planned && !['Wall', 'Gate', 'Road'].includes(b.kind) && (
+        <p>
+          Protected by{' '}
+          {['Well', 'Ditch', 'Shelter'].filter((k) => protectedBy(w, b, b.owner, k)).join(' · ') ||
+            'no nearby services'}
+        </p>
+      )}
       {!b.planned && ['House', 'Market', 'Workshop'].includes(b.kind) && (
         <>
           <h3>
             Tier {b.tier} · {['Timber', 'Stone', 'Grand Guild'][b.tier - 1]}
           </h3>
+          {b.tier < 3 && <p>Grand Guild requires 2 stone · {w.v[b.owner].stock.stone} stored</p>}
           {requirements(w, b).map((met, i) => (
             <p key={i}>
               {met ? '✓' : '○'} {['Road access', 'Well', 'Market', 'Watchtower'][i]}
@@ -511,10 +658,10 @@ function Inspector({ p }: { p: Point }) {
             : 'Waiting for a road connected to the keep or an outpost'}
         </p>
       )}
-      {b.owner === i && b.kind === 'Wall' && (
+      {b.owner === i && wall(b) && !b.corner && (
         <button className="wide" onClick={rotate}>
           <RotateCw />
-          Rotate wall · {b.turn ? 'N–S' : 'E–W'}
+          Rotate {b.kind.toLowerCase()} · {b.turn ? 'N–S' : 'E–W'}
         </button>
       )}
       {b.owner === i && b.kind !== 'Keep' && !b.public && (
@@ -567,16 +714,24 @@ function Contents() {
               .join(' · ')}
           </small>
           <p>
-            Patrol defends your village. March orders the company to a destination. Wounded soldiers withdraw
-            for treatment.
+            {v.stock.arms} arms · each saves 15 gold on recruitment. Patrol defends your village. March orders
+            the company to a destination. Wounded soldiers withdraw for treatment.
           </p>
-          <button className="wide" disabled={v.gold < 40} onClick={() => cmd('recruit')}>
+          <button
+            className="wide"
+            disabled={v.gold < (v.stock.arms ? 25 : 40)}
+            onClick={() => cmd('recruit')}
+          >
             <Plus />
-            Recruit · 40 gold
+            Recruit · {v.stock.arms ? 25 : 40} gold
           </button>
-          <button className="wide" disabled={v.gold < 60} onClick={() => cmd('recruit', { value: 'Archer' })}>
+          <button
+            className="wide"
+            disabled={v.gold < (v.stock.arms ? 45 : 60)}
+            onClick={() => cmd('recruit', { value: 'Archer' })}
+          >
             <Plus />
-            Archer · 60 gold
+            Archer · {v.stock.arms ? 45 : 60} gold
           </button>
           <button className="wide" onClick={() => cmd('patrol')}>
             <Shield />
@@ -602,12 +757,20 @@ function Contents() {
     case 'Frontier':
       return (
         <>
-          <p>Scout a stronghold to send your militia. Both victory choices unlock the surrounding plot.</p>
+          <p>
+            Choose a court to trade, seek an alliance or march. Annex or raze after victory to claim land.
+          </p>
           {Object.values(w.forts)
             .sort((a, b) => distance(v, a) - distance(v, b))
             .map((f) => (
               <button className="slot" key={f.id} onClick={() => viewFort(f)}>
-                {f.name}
+                <span>
+                  {f.name}
+                  <br />
+                  <small>
+                    {f.court.nature} · {f.court.ties[i] || 'Neutral'}
+                  </small>
+                </span>
                 <small>{f.status === 'Active' ? Math.round(distance(v, f)) + ' m' : f.status}</small>
               </button>
             ))}
@@ -620,7 +783,10 @@ function Contents() {
             <Flag />
             Call for Aid
           </button>
-          {w.v.length === 1 && <p>No other villages in this realm.</p>}
+          <button className="wide" onClick={() => panel('Frontier')}>
+            Visit AI courts
+          </button>
+          <p>Both rulers must agree to an alliance. Closing every gate for too long can break it.</p>
           {w.v.map((a, j) =>
             i === j ? null : (
               <div key={j}>
@@ -628,15 +794,40 @@ function Contents() {
                   {a.name}
                   {threat(w) === j ? ' · Crown bounty' : ''}
                 </label>
-                <select
-                  aria-label={a.name}
-                  value={v.relations[j]}
-                  onChange={(e) => cmd('relation', { j, value: e.target.value })}
-                >
-                  {['Allied', 'Neutral', 'Hostile'].map((r) => (
-                    <option key={r}>{r}</option>
-                  ))}
-                </select>
+                <p>
+                  {v.relations[j]}{' '}
+                  {v.relations[j] === 'Allied'
+                    ? '· ' + v.stock.favor[j] + ' trust'
+                    : a.stock.offers[i]
+                      ? '· offer sent'
+                      : ''}
+                </p>
+                {v.relations[j] === 'Allied' ? (
+                  <>
+                    <Route j={j} />
+                    <button className="wide" onClick={() => cmd('relation', { j, value: 'Neutral' })}>
+                      End alliance
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="wide"
+                    disabled={!!a.stock.offers[i] && !v.stock.offers[j]}
+                    onClick={() => cmd('relation', { j, value: 'Allied' })}
+                  >
+                    {v.stock.offers[j] ? 'Accept alliance' : 'Offer alliance'}
+                  </button>
+                )}
+                {v.stock.offers[j] && (
+                  <button className="wide" onClick={() => cmd('relation', { j, value: 'Decline' })}>
+                    Decline
+                  </button>
+                )}
+                {v.relations[j] !== 'Hostile' && (
+                  <button className="wide" onClick={() => cmd('relation', { j, value: 'Hostile' })}>
+                    Declare war
+                  </button>
+                )}
                 <button className="wide" onClick={() => center(a)}>
                   Visit {a.name}
                 </button>
@@ -659,8 +850,23 @@ function Contents() {
     case 'Events':
       return (
         <>
-          <p>Events occur naturally. You can also start one in your village.</p>
-          {['Wildfire', 'Flood', 'Earthquake', 'Raid'].map((k) => (
+          <p className="note">
+            Next · {forecast(w).kind} at {w.v[forecast(w).i].name} in {forecast(w).in}s
+          </p>
+          <p>
+            Wells stop fire within 11 m. Ditches protect crops and riverbanks within 10 m. Shelters protect
+            buildings from storms and quakes within 14 m.
+          </p>
+          {v.stock.alarm && <p className="note">{v.stock.alarm}</p>}
+          <div className="row equal">
+            {['Well', 'Ditch', 'Shelter'].map((k) => (
+              <button key={k} onClick={() => selectTool(k)}>
+                {k}
+              </button>
+            ))}
+          </div>
+          <label>Start a local event</label>
+          {['Wildfire', 'Storm', 'Flood', 'Earthquake', 'Raid'].map((k) => (
             <button
               className="wide"
               key={k}
@@ -719,6 +925,7 @@ function HUD() {
     i = s.seat,
     v = w.v[i],
     gain = income(w, i),
+    made = output(w, i),
     h = v.hero
   const buttons = [
     ['Build', Hammer],
@@ -744,7 +951,11 @@ function HUD() {
           </span>
           <span>
             <Trees />
-            {v.wood} <small>+{gain.wood}</small>
+            {v.wood}{' '}
+            <small>
+              {gain.wood >= made.arms * 2 ? '+' : ''}
+              {gain.wood - made.arms * 2}
+            </small>
           </span>
           <button
             className="plain"
@@ -757,6 +968,20 @@ function HUD() {
             <Users />
             {census.pop}
             <small>{census.jobs} jobs</small>
+          </button>
+          <button
+            className={'plain ' + (v.stock.hungry ? 'bad' : '')}
+            aria-label="Food and stores"
+            onClick={() => {
+              if (!s.hero) panel('Town')
+            }}
+          >
+            <Wheat />
+            {v.stock.food}
+            <small>
+              {made.food > 0 ? '+' : ''}
+              {made.food} · {v.stock.morale}% morale
+            </small>
           </button>
           <span>
             <Swords />
@@ -784,6 +1009,9 @@ function HUD() {
         <div>
           Day {1 + Math.floor(w.time / 180)} · {w.news}
         </div>
+        {v.stock.hungry && <button onClick={() => panel('Town')}>Food shortage · growth halted</button>}
+        {v.stock.offers.some(Boolean) && <button onClick={() => panel('Diplomacy')}>Alliance offered</button>}
+        {gates(w, i).locked && <button onClick={() => panel('Town')}>Gates shut · trade suspended</button>}
         {threat(w) >= 0 && <div>♛ Crown bounty · {w.v[threat(w)].name}</div>}
         {Object.entries(w.sieges).map(([id, b]) => (
           <button key={id} onClick={() => center(decode(id))}>
@@ -818,7 +1046,7 @@ function HUD() {
         <>
           {s.panel === 'Land' && <Atlas scout={viewFort} />}
           {s.panel !== 'Land' && (s.panel || s.selection) && (
-            <aside className="frame">
+            <aside key={s.panel || JSON.stringify(s.selection)} className="frame">
               <button className="plain close" title="Close" onClick={() => panel('')}>
                 <X />
               </button>

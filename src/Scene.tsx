@@ -12,6 +12,7 @@ import * as T from 'three'
 import { Batch, landscape, town, sky, vista } from './art'
 import { s, cmd, update } from './session'
 import {
+  cottages,
   chunk,
   terrain,
   colors,
@@ -87,6 +88,10 @@ function Mobile() {
   const actors = useMemo(() => new Map<number, { x: number; z: number; angle: number; stride: number }>(), [])
   const obj = useMemo(() => new T.Object3D(), [])
   const color = useMemo(() => new T.Color(), [])
+  const cull = useMemo(
+    () => ({ frustum: new T.Frustum(), pv: new T.Matrix4(), body: new T.Sphere(new T.Vector3(), 2.4) }),
+    [],
+  )
   useFrame((state, dt) => {
     const w = s.w,
       m = mesh.current!
@@ -110,11 +115,17 @@ function Mobile() {
       m.setMatrixAt(k, obj.matrix)
       m.setColorAt(k++, color.set(c))
     }
+    state.camera.updateMatrixWorld()
+    cull.frustum.setFromProjectionMatrix(
+      cull.pv.multiplyMatrices(state.camera.projectionMatrix, state.camera.matrixWorldInverse),
+    )
     const present = new Set<number>()
     for (const u of [...w.citizens, ...w.units]) {
       const id = u.id!,
         guard = 'hp' in u
       if (distance(u, s.hero ? w.v[s.seat].hero : s.focus) > 84) continue
+      cull.body.center.set(u.x, surface(w, u) + 0.9, u.z)
+      if (!cull.frustum.intersectsSphere(cull.body)) continue
       present.add(id)
       let a = actors.get(id)
       if (!a) {
@@ -193,8 +204,16 @@ function Mobile() {
     for (const p of w.bolts)
       box(p.x, surface(w, p) + 1, p.z, 0.085, 0.085, 1.48, '#fff2a7', Math.atan2(p.dx, p.dz))
     m.count = k
-    m.instanceMatrix.needsUpdate = true
-    if (m.instanceColor) m.instanceColor.needsUpdate = true
+    if (k) {
+      m.instanceMatrix.clearUpdateRanges()
+      m.instanceMatrix.addUpdateRange(0, k * 16)
+      m.instanceMatrix.needsUpdate = true
+      if (m.instanceColor) {
+        m.instanceColor.clearUpdateRanges()
+        m.instanceColor.addUpdateRange(0, k * 3)
+        m.instanceColor.needsUpdate = true
+      }
+    }
   })
   const heroes = useMemo(() => {
     const b = new Batch()
@@ -228,6 +247,22 @@ function Effects() {
     <group ref={ref}>
       {w.events.map((e, i) => {
         const y = level(w, e)
+        if (e.kind === 'Storm')
+          return (
+            <group key={i} position={[e.x, y, e.z]}>
+              <pointLight color="#c0ddff" intensity={140} position={[0, 6, 0]} distance={20} />
+              {Array.from({ length: 70 }, (_, j) => (
+                <mesh
+                  key={j}
+                  position={[Math.sin(j * 31) * 14, 1 + (j % 9), Math.sin(j * 83) * 15]}
+                  rotation-z={-0.23}
+                >
+                  <boxGeometry args={[0.032, 1.54, 0.032]} />
+                  <meshBasicMaterial transparent opacity={0.68} color="#bee4ff" />
+                </mesh>
+              ))}
+            </group>
+          )
         if (e.kind === 'Wildfire' || e.kind === 'Aid')
           return (
             <group key={i} position={[e.x, y, e.z]}>
@@ -381,19 +416,46 @@ function Walker() {
       <RigidBody ccd position={initial} ref={body} colliders={false} enabledRotations={[false, false, false]}>
         <CapsuleCollider args={[0.48, 0.31]} />
       </RigidBody>
-      {s.w.buildings
-        .filter((b) => b.hp && !b.planned && b.kind !== 'Road' && distance(b, h) < 35)
+      {[
+        ...s.w.buildings,
+        ...Object.values(s.w.forts)
+          .filter((f) => distance(f, h) < 48)
+          .flatMap(cottages),
+      ]
+        .filter((b) => (solid(b) || (b.hp && ['Gate', 'Bridge'].includes(b.kind))) && distance(b, h) < 35)
         .map((b) => {
           const [x, z] = footprint(b),
-            bridge = b.kind === 'Bridge'
+            bridge = b.kind === 'Bridge',
+            half =
+              b.kind === 'Keep'
+                ? 2.45
+                : b.kind === 'Gate' || b.corner
+                  ? 1.5
+                  : b.kind === 'Wall'
+                    ? b.tier === 2
+                      ? 1.5
+                      : 1.25
+                    : b.kind === 'Well'
+                      ? 1.12
+                      : 1.66 + b.tier * 0.18
           return (
             <RigidBody
               type="fixed"
-              key={b.x + ',' + b.z + '-' + b.kind + '-' + b.turn}
-              position={[b.x, bridge ? 0.89 : level(s.w, b) + 1, b.z]}
+              key={b.x + ',' + b.z + '-' + b.kind + '-' + b.turn + '-' + b.corner + '-' + b.open + '-' + half}
+              position={[b.x, bridge ? 0.89 : level(s.w, b) + half, b.z]}
               colliders={false}
             >
-              <CuboidCollider args={bridge ? [1.505, 0.225, 1.39] : [x, 1, z]} />
+              {b.kind === 'Gate' && b.open ? (
+                [-1.25, 1.25].map((q) => (
+                  <CuboidCollider
+                    key={q}
+                    position={b.turn ? [0, 0, q] : [q, 0, 0]}
+                    args={b.turn ? [0.38, half, 0.25] : [0.25, half, 0.38]}
+                  />
+                ))
+              ) : (
+                <CuboidCollider args={bridge ? [1.505, 0.225, 1.39] : [x, half, z]} />
+              )}
             </RigidBody>
           )
         })}
@@ -429,7 +491,18 @@ function Sites() {
     tool = s.tool
   if (tool === 'March' || !tool) return null
   const plan = p ? preview(w, i, tool, s.anchor ?? p, p, s.vertical) : null
-  const radius = tool === 'Well' ? 11 : tool === 'Watchtower' ? 16 : tool === 'Market' ? 15 : 0
+  const radius =
+    tool === 'Ditch'
+      ? 10
+      : tool === 'Shelter'
+        ? 14
+        : tool === 'Well'
+          ? 11
+          : tool === 'Watchtower'
+            ? 16
+            : tool === 'Market'
+              ? 15
+              : 0
   const color = plan?.reason || tool === 'Remove' ? '#ff4a40' : '#52ffac'
   return (
     <>
@@ -462,8 +535,8 @@ function Sites() {
         </mesh>
       )}
       {plan?.cells.map((t, j) => {
-        const wall = tool === 'Wall',
-          tall = ['House', 'Market', 'Workshop', 'Well', 'Watchtower', 'Outpost'].includes(tool)
+        const wall = tool === 'Wall' || tool === 'Gate',
+          tall = !['Road', 'Bridge', 'Farm', 'Ditch', 'Remove'].includes(tool)
         const y = Math.max(0.08, level(w, t))
         return (
           <group key={j} position={[t.x, y + 0.15, t.z]}>
@@ -476,10 +549,10 @@ function Sites() {
                 <boxGeometry
                   args={
                     wall
-                      ? plan.turn
+                      ? (t.turn ?? plan.turn)
                         ? [0.5, 2, 3]
                         : [3, 2, 0.5]
-                      : [1.95, tool === 'Watchtower' ? 3 : 1.4, 1.75]
+                      : [2.3, tool === 'Watchtower' ? 3.8 : 2.3, 2]
                   }
                 />
                 <meshBasicMaterial transparent depthWrite={false} color={color} opacity={0.48} />
@@ -506,7 +579,7 @@ function Play() {
   const clearing = useMemo(() => {
     const all = [
       ...w.buildings.map((b) => [b.x, b.z, b.kind === 'Keep' ? 10 : 2.05]),
-      ...Object.values(w.forts).map((f) => [f.x, f.z, 7]),
+      ...Object.values(w.forts).map((f) => [f.x, f.z, f.status === 'Active' ? 10 : 7]),
     ]
     return (i: number, j: number) =>
       all
@@ -520,8 +593,14 @@ function Play() {
       cx,
       cz,
       w.seed,
-      JSON.stringify(w.buildings),
-      JSON.stringify(Object.values(w.forts).map((f) => [f.id, f.status, f.mustered])),
+      JSON.stringify(
+        w.buildings
+          .filter((b) => Math.abs(b.x - cx * 48) < 111 && Math.abs(b.z - cz * 48) < 111)
+          .map((b) => [b.x, b.z, b.kind, !!b.hp, b.tier, b.owner, b.planned, b.turn, b.corner, b.open]),
+      ),
+      JSON.stringify(
+        Object.values(w.forts).map((f) => [f.id, f.status, f.mustered, Math.floor(f.court.pop / 18)]),
+      ),
       w.rocks.length,
     ],
   )
@@ -715,14 +794,48 @@ function Play() {
     </>
   )
 }
+// Do not redraw a covered landscape while a guest waits in a room.
+// On slow GPUs trade pixel density for input responsiveness.
+function Resolution({ setScale }: { setScale: (n: number) => void }) {
+  const sample = useRef({ count: 0, start: 0 })
+  useFrame(({ clock, viewport }) => {
+    const t = clock.elapsedTime,
+      read = sample.current
+    if (!read.start) {
+      read.start = t
+      return
+    }
+    read.count++
+    if (t - read.start < 4) return
+    const fps = read.count / (t - read.start)
+    const current = viewport.dpr
+    if (fps < 17 && current > 0.68) setScale(Math.max(0.66, current - 0.25))
+    else if (fps > 46 && current < Math.min(devicePixelRatio, 1.35))
+      setScale(Math.min(devicePixelRatio, 1.35, current + 0.15))
+    read.count = 0
+    read.start = t
+  })
+  return null
+}
 export function Scene() {
+  const [scale, setScale] = useState(Math.min(1.35, Math.max(1, devicePixelRatio)))
   return (
     <Canvas
-      dpr={[1, 1.35]}
+      frameloop={s.screen === 'game' || s.screen === 'menu' ? 'always' : 'demand'}
+      dpr={scale}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       camera={{ fov: s.screen === 'game' ? 53 : 40, near: 0.035, far: 220 }}
     >
-      <Suspense fallback={null}>{s.screen === 'game' ? <Play /> : <Vista />}</Suspense>
+      <Suspense fallback={null}>
+        {s.screen === 'game' ? (
+          <>
+            <Resolution setScale={setScale} />
+            <Play />
+          </>
+        ) : (
+          <Vista />
+        )}
+      </Suspense>
     </Canvas>
   )
 }

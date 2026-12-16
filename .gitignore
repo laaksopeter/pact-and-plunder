@@ -5,3 +5,9 @@ dist/
 recordings/
 *.log
 .env*
+
+campaign-save.json
+campaign-results.json
+browser-results.json
+live*.jpg
+openings.json

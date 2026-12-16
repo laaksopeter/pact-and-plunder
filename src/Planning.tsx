@@ -1,3 +1,6 @@
+import { Wheat, Wind, Mountain, Anvil, Spool, DoorOpen, ShieldPlus, Axe, WavesLadder } from 'lucide-react'
+import { landInfo, work, output, goods, gates, resources, region } from './economy'
+import { income } from './world'
 import { useState } from 'react'
 import {
   X,
@@ -54,7 +57,7 @@ export function selectTool(name: string) {
   update()
 }
 export function rotate() {
-  if (s.tool === 'Wall') {
+  if (s.tool === 'Wall' || s.tool === 'Gate') {
     s.vertical = !s.vertical
     if (s.anchor) s.anchor = null
     update()
@@ -74,16 +77,43 @@ const tools = [
   ['House', Home, 'Paint green housing zones. Families move in along connected roads.'],
   ['Market', Store, 'Paint blue trade zones. Markets support guilds within 15 m.'],
   ['Workshop', Factory, 'Paint amber craft zones. Workshops provide timber and jobs.'],
-  ['Well', Waves, 'Supply water within 11 m. Enables stone upgrades and fills buckets.'],
+  ['Well', Waves, 'Prevents and contains fire within 11 m. Enables stone upgrades and fills buckets.'],
   ['Watchtower', Castle, 'Protects buildings within 16 m and attacks enemies within 14 m.'],
-  ['Wall', BrickWall, 'Drag a line or press R to rotate a single wall. Leave gaps for your gates.'],
+  [
+    'Wall',
+    BrickWall,
+    'Drag to join walls. Corners form automatically. R turns single walls. Replace a straight section with a gate.',
+  ],
   ['Outpost', Landmark, 'Connect roads to an outpost to grow a new district far from your keep.'],
+  [
+    'Gate',
+    DoorOpen,
+    'Build on a private road or straight wall. Select the gate to open or close it. R rotates.',
+  ],
+  [
+    'Ditch',
+    WavesLadder,
+    'Protect fields and riverbank buildings from floods within 10 m. Drag to dig a channel.',
+  ],
+  ['Shelter', ShieldPlus, 'Protect structures within 14 m against storms and earthquake damage.'],
+  ['Farm', Wheat, 'Grow 7 food per harvest. Farmland and floodplains add 3. Connect to a road.'],
+  ['Mill', Wind, 'Adds 3 food to each of two connected farms.'],
+  ['Woodlot', Axe, '4 timber each harvest, doubled in forests.'],
+  [
+    'Quarry',
+    Mountain,
+    'Produce stone for reinforced walls and grand guilds. More in highlands and mountains.',
+  ],
+  ['Mine', Pickaxe, 'Extract ore for smiths. Rich deposits in highlands and mountains.'],
+  ['Smithy', Anvil, 'Converts 2 ore and 2 timber to 1 arms. Each saves 15 gold on a recruit.'],
+  ['Weaver', Spool, 'Uses 1 surplus food per cycle to produce 1 cloth for export.'],
   ['Remove', Pickaxe, 'Drag to demolish your structures. Keeps and public roads are protected.'],
 ] as const
 export function Builder() {
   const w = s.w,
     i = s.seat,
     m = stats(w, i)
+  const [category, group] = useState('Town')
   const [help, setHelp] = useState(
     'Build roads from the keep. Paint housing, trade and craft zones along them.',
   )
@@ -101,34 +131,64 @@ export function Builder() {
           <strong>{m.waiting}</strong>Zoned
         </div>
       </div>
+      <div className="tabs">
+        {['Town', 'Trades', 'Defence'].map((k) => (
+          <button
+            key={k}
+            aria-pressed={category === k}
+            onClick={() => {
+              group(k)
+              setHelp(
+                k === 'Trades'
+                  ? 'Connect trades to roads. Yield varies by terrain.'
+                  : k === 'Defence'
+                    ? 'Close your gates during raids. Reopen to resume trade.'
+                    : 'Connect zones to roads to grow.',
+              )
+            }}
+          >
+            {k}
+          </button>
+        ))}
+      </div>
       <div className="palette">
-        {tools.map(([k, Icon, msg]) => {
-          const price = k === 'Remove' ? 0 : prices[k]
-          return (
-            <button
-              key={k}
-              data-kind={k}
-              onFocus={() => setHelp(msg)}
-              onMouseEnter={() => setHelp(msg)}
-              title={msg}
-              onClick={() => selectTool(k)}
-            >
-              <Icon />
-              <div>
-                {k}
-                <small>
-                  {price ? (
-                    <>
-                      {price} <Coins /> {Math.ceil(price / 4)} <Trees />
-                    </>
-                  ) : (
-                    'No cost'
-                  )}
-                </small>
-              </div>
-            </button>
+        {tools
+          .filter(
+            ([k]) =>
+              k === 'Remove' ||
+              (category === 'Town'
+                ? !work.includes(k) && !['Ditch', 'Gate', 'Shelter'].includes(k)
+                : category === 'Trades'
+                  ? work.includes(k) || k === 'Workshop' || k === 'Market'
+                  : ['Well', 'Watchtower', 'Wall', 'Gate', 'Ditch', 'Shelter'].includes(k)),
           )
-        })}
+          .map(([k, Icon, msg]) => {
+            const price = k === 'Remove' ? 0 : prices[k]
+            return (
+              <button
+                key={k}
+                data-kind={k}
+                onFocus={() => setHelp(msg)}
+                onMouseEnter={() => setHelp(msg)}
+                title={msg}
+                onClick={() => selectTool(k)}
+              >
+                <Icon />
+                <div>
+                  {k}
+                  <small>
+                    {price ? (
+                      <>
+                        {price} <Coins /> {Math.ceil(price / 4)} <Trees />
+                      </>
+                    ) : (
+                      'No cost'
+                    )}
+                  </small>
+                </div>
+              </button>
+            )
+          })}
       </div>
       <p className="hint">{help}</p>
       <button
@@ -180,6 +240,10 @@ export function Town() {
     next = milestones[rank],
     tax = v.tax ?? 10
   const roads = connected(w, s.seat)
+  const p = output(w, s.seat, roads),
+    stock = v.stock,
+    g = gates(w, s.seat),
+    gain = income(w, s.seat)
   const stalled = w.buildings.filter((b) => b.owner === s.seat && b.planned && !served(b, roads))
   return (
     <>
@@ -198,6 +262,54 @@ export function Town() {
         </>
       ) : (
         <p>Your capital can expand indefinitely.</p>
+      )}
+      <label>Stores · every 6 seconds</label>
+      <div className="stocks">
+        {goods.map((k) => {
+          const n = k === 'timber' ? gain.wood - 2 * p.arms : p[k]
+          return (
+            <div key={k}>
+              {k}
+              <strong>{k === 'timber' ? v.wood : stock[k]}</strong>
+              <span className={n < 0 ? 'bad' : ''}>
+                {n > 0 ? '+' : ''}
+                {n}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      <p>
+        {landInfo(w, v)} at home. {p.harvest} food harvested · {p.use} eaten · {p.cloth} used by weavers.
+        Excess spoils beyond {120 + p.use * 12}.
+      </p>
+      <p>
+        {Math.round(p.staff * 100)}% staffed · {stock.morale}% morale · {stock.shipments} exports
+      </p>
+      {p.idle > 0 && <p className="bad">{p.idle} trade buildings need connected roads.</p>}
+      {stock.hungry && <p className="bad">Hunger has halted growth. Connect farms or buy supplies.</p>}
+      <div className="row equal">
+        <button onClick={() => selectTool('Farm')}>Add farm</button>
+        <button disabled={v.gold < 30} onClick={() => cmd('relief')}>
+          12 food · 30g
+        </button>
+      </div>
+      {stock.report && <p>{stock.report}</p>}
+      {g.all.length > 0 && (
+        <>
+          <label>Gates · {g.closed} closed</label>
+          <p>
+            {g.locked
+              ? 'Caravans halted. Alliance trust is falling.'
+              : 'Trade open. Watchtowers deter infiltration.'}
+          </p>
+          {g.all.map((b) => (
+            <button key={key(b)} className="slot" onClick={() => cmd('gate', { x: b.x, z: b.z })}>
+              Gate {key(b)}
+              <small>{b.open ? 'Close gate' : 'Open gate'}</small>
+            </button>
+          ))}
+        </>
       )}
       <label>Local tax</label>
       <div className="row equal">
@@ -247,11 +359,25 @@ export function Town() {
     </>
   )
 }
+export function yieldInfo(k: string, p: Point) {
+  const r = resources(s.w, p)
+  return (
+    r.area +
+    ' · ' +
+    (k === 'Woodlot'
+      ? 4 + r.wood + ' timber'
+      : k === 'Farm'
+        ? 7 + r.food + ' food'
+        : 2 + r.ore + (k === 'Mine' ? ' ore' : ' stone')) +
+    ' / 6s at full staffing'
+  )
+}
 export function ToolTray() {
   const k = s.tool,
     p = s.cursor,
     plan = p && k !== 'March' ? preview(s.w, s.seat, k, s.anchor ?? p, p, s.vertical) : null
-  const needsRoad = plan && !plan.reason && zones.includes(k) && !served(p!, connected(s.w, s.seat))
+  const needsRoad =
+    plan && !plan.reason && (zones.includes(k) || work.includes(k)) && !served(p!, connected(s.w, s.seat))
   const unit = tools.find(([name]) => name === k)
   return (
     <div className="tooltray bar">
@@ -267,7 +393,7 @@ export function ToolTray() {
         <ChevronLeft />
         {k}
       </button>
-      {k === 'Wall' && (
+      {(k === 'Wall' || k === 'Gate') && (
         <button onClick={rotate} title="Rotate wall">
           <RotateCw />R · {(plan?.turn ?? s.vertical) ? 'N–S' : 'E–W'}
         </button>
@@ -285,7 +411,13 @@ export function ToolTray() {
           ) : (
             'Click to place · drag a line or zone'
           ))}
-        <div className="tip">{needsRoad ? 'Connect a road to a keep or outpost' : unit?.[2]}</div>
+        <div className="tip">
+          {needsRoad
+            ? 'Connect a road to a keep or outpost'
+            : p && ['Farm', 'Mine', 'Quarry', 'Woodlot'].includes(k)
+              ? yieldInfo(k, p)
+              : unit?.[2]}
+        </div>
       </div>
       <button className="plain" title="Cancel tool" onClick={() => selectTool('')}>
         <X />
@@ -408,18 +540,20 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
                 (held ? 'Your land' : occupied ? w.v[o].name : t.linked ? 'Borderland' : 'Wilderness')}
             </h3>
             <p>
+              {landInfo(w, t.center)}
+              <br />
               {capacity} dry squares · {Math.round(distance(v, t.center))} m from home
             </p>
             {f ? (
               <>
                 <p>
                   {f.status === 'Active'
-                    ? 'Defeat the garrison, then annex or raze to claim this plot.'
+                    ? 'Negotiate with the ruler or conquer this plot.'
                     : 'The victor must choose its fate.'}
                 </p>
                 <button className="primary wide" onClick={() => scout(f)}>
                   <Swords />
-                  Inspect fortress
+                  Visit court
                 </button>
               </>
             ) : held ? (
