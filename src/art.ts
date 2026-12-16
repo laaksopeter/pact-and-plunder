@@ -1,0 +1,494 @@
+import * as T from 'three'
+import { rng, terrain, frontier, colors, type World, type Point } from './world'
+const stone = '#bfa991',
+  slate = '#283e52',
+  dark = '#443131',
+  wood = '#835037',
+  gold = '#ffbf51',
+  red = '#b53122'
+const mats = new Map<string, T.MeshStandardMaterial>()
+function material(key: string) {
+  if (!mats.has(key)) {
+    const c = document.createElement('canvas')
+    c.width = c.height = 64
+    const ctx = c.getContext('2d')!,
+      r = rng('grain', 0, 0)
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, 64, 64)
+    for (let i = 0; i < 800; i++) {
+      ctx.fillStyle = 'rgba(40,26,15,' + r() * 0.16 + ')'
+      ctx.fillRect(r() * 64, r() * 64, 3, 2)
+    }
+    const map = new T.CanvasTexture(c)
+    mats.set(
+      key,
+      new T.MeshStandardMaterial({
+        transparent: key === 'shadow',
+        opacity: key === 'shadow' ? 0.32 : 1,
+        depthWrite: key !== 'shadow',
+        flatShading: true,
+        roughness: 0.96,
+        map,
+        emissive: key === 'lit' ? '#ff9423' : '#000',
+        emissiveIntensity: 1.4,
+      }),
+    )
+  }
+  return mats.get(key)!
+}
+const shapes = {
+  shadow: new T.CylinderGeometry(0.5, 0.5, 1, 9),
+  box: new T.BoxGeometry(),
+  lit: new T.BoxGeometry(),
+  pine: new T.ConeGeometry(0.5, 1, 7),
+  spire: new T.ConeGeometry(0.5, 1, 10),
+  shaft: new T.CylinderGeometry(0.5, 0.5, 1, 10),
+  rock: new T.DodecahedronGeometry(0.5, 0),
+  roof: new T.ConeGeometry(0.707, 1, 4).rotateY(Math.PI / 4),
+  wheel: new T.TorusGeometry(0.44, 0.07, 5, 10),
+}
+type Shape = keyof typeof shapes
+const temp = new T.Object3D()
+export class Batch {
+  data = new Map<Shape, [T.Matrix4, T.Color][]>()
+  add(
+    key: Shape,
+    color: string,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    ry = 0,
+    rz = 0,
+    rx = 0,
+  ) {
+    if (!this.data.has(key)) this.data.set(key, [])
+    temp.position.set(x, y, z)
+    temp.rotation.set(rx, ry, rz)
+    temp.scale.set(w, h, d)
+    temp.updateMatrix()
+    this.data.get(key)!.push([temp.matrix.clone(), new T.Color(color)])
+  }
+  group() {
+    const group = new T.Group()
+    for (const [key, items] of this.data) {
+      const mesh = new T.InstancedMesh(shapes[key], material(key), items.length)
+      items.forEach(([m, c], i) => {
+        mesh.setMatrixAt(i, m)
+        mesh.setColorAt(i, c)
+      })
+      group.add(mesh)
+    }
+    return group
+  }
+  tree(x: number, y: number, z: number, h: number, n = 0) {
+    this.add('shadow', '#1b2020', x + h * 0.15, y + 0.022, z - h * 0.08, h * 0.84, 0.025, h * 0.53, 0.37)
+    this.add('box', '#52372b', x, y + h * 0.25, z, h * 0.092, h * 0.5, h * 0.09)
+    const palette = [
+      ['#143735', '#205047', '#3a6650'],
+      ['#203c39', '#315744', '#588052'],
+      ['#743a1e', '#bf5a21', '#e69732'],
+    ]
+    const p = palette[n % 3]
+    for (let k = 0; k < 3; k++)
+      this.add(
+        'pine',
+        p[k],
+        x,
+        y + h * (0.44 + k * 0.19),
+        z,
+        h * (0.58 - k * 0.108),
+        h * (0.57 - k * 0.07),
+        h * (0.58 - k * 0.108),
+        k * 1.7,
+      )
+  }
+  flag(x: number, y: number, z: number, h: number, c = red) {
+    this.add('shaft', dark, x, y + h / 2, z, 0.05 * h, h, 0.05 * h)
+    this.add('rock', gold, x, y + h, z, 0.12 * h, 0.16 * h, 0.12 * h)
+    for (let k = 0; k < 5; k++)
+      this.add(
+        'box',
+        c,
+        x + (0.09 + 0.16 * k) * h,
+        y + (0.78 + 0.04 * Math.sin(k * 2)) * h,
+        z + 0.06 * h * Math.sin(k),
+        0.18 * h,
+        h * (0.35 - 0.035 * k),
+        0.04 * h,
+      )
+  }
+  tower(x: number, y: number, z: number, h: number, w: number, c = red, cone = true) {
+    const a = this.add.bind(this)
+    a('shaft', stone, x, y + h / 2, z, w, h, w)
+    for (const q of [0.1, 0.72, 0.94, 1])
+      a(
+        'shaft',
+        q === 0.72 ? '#908173' : '#cdb99c',
+        x,
+        y + h * q,
+        z,
+        w * (q > 0.8 ? 1.2 : 1.07),
+        w * 0.12,
+        w * (q > 0.8 ? 1.2 : 1.07),
+      )
+    for (let i = 0; i < 10; i++) {
+      const t = (i * Math.PI) / 5,
+        dx = Math.sin(t) * w,
+        dz = Math.cos(t) * w
+      if (!cone)
+        a('box', stone, x + dx * 0.5, y + h + w * 0.16, z + dz * 0.5, w * 0.21, w * 0.31, w * 0.21, t)
+      if (i % 2 === 0)
+        for (const q of [0.53, 0.83])
+          a(
+            i % 4 === 0 ? 'lit' : 'box',
+            i % 4 === 0 ? gold : dark,
+            x + dx * 0.49,
+            y + h * q,
+            z + dz * 0.49,
+            w * 0.11,
+            w * 0.3,
+            w * 0.06,
+            t,
+          )
+    }
+    if (cone) {
+      a('spire', slate, x, y + h + w * 0.77, z, w * 1.46, w * 1.57, w * 1.46)
+      a('spire', '#3a5262', x, y + h + w * 1.04, z, w * 0.92, w * 1.12, w * 0.92)
+      a('shaft', gold, x, y + h + w * 1.47, z, w * 0.1, w * 0.2, w * 0.1)
+      this.flag(x, y + h + w * 1.54, z, w * 0.96, c)
+    }
+  }
+  wall(x: number, y: number, z: number, l: number, h: number, turn = false) {
+    for (let i = -1; i <= 1; i++) {
+      const a = i === 0 ? l : l * 0.18
+      this.add(
+        'box',
+        stone,
+        x + (turn ? 0 : i * l * 0.35),
+        y + h * (i ? 0.0 : 0.5) + (i ? h : 0),
+        z + (turn ? i * l * 0.35 : 0),
+        turn ? 0.45 : a,
+        i ? 0.48 : h,
+        turn ? a : 0.45,
+      )
+    }
+    this.add('box', '#8b7c71', x, y + 0.25, z, turn ? 0.55 : l, 0.5, turn ? l : 0.55)
+  }
+  house(x: number, y: number, z: number, s: number, t = 1, craft = false) {
+    this.add('shadow', '#282522', x + s * 0.34, y + 0.057, z - s * 0.2, s * 2.69, 0.018, s * 1.9, 0.32)
+    const a = this.add.bind(this),
+      h = s * (0.73 + t * 0.28),
+      c = t === 3 ? slate : craft ? '#733627' : '#aa4324'
+    a('box', t > 1 ? stone : '#edc78e', x, y + h / 2, z, 1.48 * s, h, 1.18 * s)
+    for (const dx of [-0.69, 0, 0.69])
+      a('box', dark, x + dx * s, y + h * 0.5, z, 0.09 * s, h, 0.09 * s + 1.17 * s)
+    for (const dy of [0.08, 0.7, 0.99]) a('box', wood, x, y + h * dy, z, s * 1.54, s * 0.08, s * 1.25)
+    for (const dx of [-1, 1]) {
+      a('box', c, x + dx * 0.46 * s, y + h + 0.35 * s, z, 1.23 * s, 0.17 * s, 1.59 * s, 0, -dx * 0.72)
+      a('lit', gold, x + dx * 0.36 * s, y + h * 0.59, z + 0.62 * s, 0.23 * s, s * 0.25, 0.06 * s)
+      a('lit', gold, x + dx * 0.75 * s, y + h * 0.58, z, 0.04 * s, s * 0.26, 0.29 * s)
+    }
+    a('box', wood, x, y + h + 0.31 * s, z, 0.84 * s, 0.84 * s, 1.19 * s, 0, Math.PI / 4)
+    a('box', dark, x, y + 0.26 * s, z + 0.65 * s, 0.36 * s, 0.56 * s, 0.08 * s)
+    a('box', '#856559', x + 0.41 * s, y + h + 0.59 * s, z - 0.28 * s, 0.23 * s, 0.95 * s, 0.26 * s)
+    if (t === 3) this.flag(x, y + h + 0.8 * s, z, 1.2 * s)
+  }
+  person(x: number, y: number, z: number, c: string) {
+    this.add('shadow', '#111722', x + 0.23, y + 0.064, z - 0.13, 1.31, 0.016, 0.64, 0.4)
+    this.add('box', c, x, y + 0.58, z, 0.44, 0.66, 0.34)
+    for (const dx of [-0.11, 0.11]) this.add('box', dark, x + dx, y + 0.2, z, 0.16, 0.4, 0.18)
+    this.add('rock', '#df9a69', x, y + 1, z, 0.38, 0.4, 0.37)
+    this.add('shaft', '#536675', x, y + 1.12, z, 0.41, 0.22, 0.41)
+    this.add('box', wood, x + 0.32, y + 0.75, z, 0.044, 1.55, 0.044, 0, -0.1)
+    this.add('pine', '#bcc6c8', x + 0.41, y + 1.6, z, 0.14, 0.25, 0.14)
+    this.add('shaft', c, x - 0.18, y + 0.58, z + 0.22, 0.54, 0.11, 0.54, 0, 0, 1.57)
+  }
+  horse(x: number, y: number, z: number) {
+    this.add('box', wood, x, y + 1, z, 0.65, 0.67, 1.48)
+    this.add('box', dark, x, y + 1.32, z, 0.71, 0.22, 0.69)
+    this.add('box', wood, x, y + 1.44, z - 0.66, 0.45, 1, 0.52, 0, 0, -0.32)
+    this.add('box', wood, x, y + 1.8, z - 0.98, 0.45, 0.42, 0.78)
+    this.add('box', dark, x, y + 1.56, z - 0.44, 0.32, 0.91, 0.19, 0, 0, -0.32)
+    this.add('box', '#412a21', x, y + 1.76, z - 1.29, 0.46, 0.32, 0.21)
+    for (const dx of [-0.17, 0.17]) {
+      this.add('pine', wood, x + dx, y + 2.08, z - 0.84, 0.15, 0.3, 0.16)
+      this.add('box', '#241f19', x + dx * 1.34, y + 1.9, z - 1, 0.06, 0.075, 0.09)
+    }
+    this.add('box', dark, x, y + 0.93, z + 0.83, 0.21, 0.88, 0.26, 0, 0, -0.32)
+    for (const dx of [-0.22, 0.22])
+      for (const dz of [-0.51, 0.51]) this.add('box', dark, x + dx, y + 0.4, z + dz, 0.14, 0.86, 0.16)
+  }
+  cart(x: number, y: number, z: number) {
+    this.add('box', wood, x, y + 0.63, z, 1.6, 0.53, 0.91)
+    for (const dz of [-0.54, 0.54]) {
+      this.add('wheel', dark, x, y + 0.46, z + dz, 1, 1, 1)
+      this.add('box', wood, x, y + 0.46, z + dz, 0.88, 0.08, 0.08)
+    }
+    for (let i = -1; i <= 1; i++) this.add('rock', '#dc9f4b', x + i * 0.46, y + 0.97, z, 0.63, 0.67, 0.81)
+  }
+}
+export function sky() {
+  const c = document.createElement('canvas')
+  c.width = 2048
+  c.height = 1152
+  const g = c.getContext('2d')!,
+    gradient = g.createLinearGradient(0, 0, 0, c.height)
+  for (const [i, k] of ['#27485f', '#759098', '#fab878', '#ffdf93', '#db9574', '#829095'].entries())
+    gradient.addColorStop([0, 0.17, 0.35, 0.44, 0.57, 1][i], k)
+  g.fillStyle = gradient
+  g.fillRect(0, 0, c.width, c.height)
+  const r = rng('cloud', 1, 0)
+  for (let i = 0; i < 55; i++) {
+    let x = r() * 2048,
+      y = r() * 440
+    g.fillStyle = y < 250 ? 'rgba(61,68,90,.22)' : 'rgba(255,222,162,.38)'
+    for (let j = 0; j < 7; j++) {
+      g.beginPath()
+      g.ellipse(x + r() * 190, y + r() * 21, 40 + r() * 150, 5 + r() * 18, 0, 0, 7)
+      g.fill()
+    }
+  }
+  const glow = g.createRadialGradient(1030, 380, 30, 1030, 380, 490)
+  glow.addColorStop(0, '#fffec4')
+  glow.addColorStop(0.2, '#ffd680a0')
+  glow.addColorStop(1, '#ff9c5200')
+  g.fillStyle = glow
+  g.fillRect(0, 0, 2048, 1152)
+  g.beginPath()
+  g.arc(1030, 380, 62, 0, 7)
+  g.fillStyle = '#ffffd8'
+  g.fill()
+  for (let i = 0; i < 14; i++) {
+    const x = 830 + r() * 420,
+      y = 150 + r() * 170,
+      s = r() * 15 + 4
+    g.strokeStyle = '#473b38'
+    g.lineWidth = 2.6
+    g.beginPath()
+    g.moveTo(x - s, y - s * 0.4)
+    g.quadraticCurveTo(x - 3, y - 5, x, y + 3)
+    g.quadraticCurveTo(x + 3, y - 5, x + s, y - s * 0.61)
+    g.stroke()
+  }
+  const t = new T.CanvasTexture(c)
+  t.colorSpace = T.SRGBColorSpace
+  return t
+}
+export function vista() {
+  const b = new Batch(),
+    r = rng('Pact', 4, 3)
+  for (let i = 0; i < 62; i++) {
+    const x = r() * 165 - 80,
+      z = -34 - r() * 39,
+      h = 9 + r() * 15 - Math.max(0, 10 - Math.abs(x) * 0.7)
+    b.add('pine', i % 2 ? '#69617a' : '#53667a', x, -5, z, 15 + r() * 35, 2 * h, 30)
+    if (h > 16) b.add('pine', '#efc6aa', x, h * 0.8 - 5, z, 6, h * 0.42, 6)
+  }
+  for (let i = 0; i < 170; i++) {
+    const x = r() * 100 - 50,
+      z = -20 - r() * 11,
+      y = 1 + Math.sin(x * 0.22) * 1.3 + r() * 1.5
+    b.add('rock', '#375353', x, -1, z, 11, 2 * y + 2, 9)
+    b.tree(x, y - 0.8, z, 1 + r() * 4)
+  }
+  function island(x: number, z: number, l: number, h: number, d: number) {
+    b.add('rock', '#63564b', x, -2, z, l * 1.1, 2 * h + 4, d * 1.08)
+    b.add('shaft', '#798044', x, h - 0.34, z, l, 0.7, d)
+    for (let i = 0; i < 40; i++) {
+      const t = i * 0.157,
+        dx = Math.sin(t) * 0.48 * l,
+        dz = Math.cos(t) * 0.48 * d,
+        w = r() * 2 + 1
+      b.add(
+        'rock',
+        i % 2 ? '#786857' : '#514b49',
+        x + dx,
+        h * 0.28 - 1,
+        z + dz,
+        w + 1,
+        h * 1.28 + r() * 2,
+        w + 1,
+        t,
+      )
+      if (i % 3 === 0 && !(x === 9 && dz > 3 && Math.abs(dx) < 3))
+        b.tree(x + dx, h - 0.74, z + dz, r() * 2.4 + 2, i % 2)
+    }
+  }
+  island(9, -4, 15, 3.5, 12)
+  island(3, 2, 9, 1.38, 7)
+  island(15, 6, 13, 1.5, 8)
+  island(-13, 4, 17, 2, 10)
+  b.house(8, 3.6, -5, 3.6, 3)
+  b.tower(8, 4, -7, 7, 2.6)
+  b.tower(5.6, 3.5, -5, 5.6, 2)
+  b.tower(11, 3.5, -5, 6, 2.3)
+  for (let i = 0; i < 4; i++) b.wall(5 + i * 2.3, 3.5, -1.2, 2.4, 2.55)
+  b.tower(4, 3.5, -1.2, 3.7, 2)
+  b.tower(12.7, 3.5, -1.2, 4.2, 2.1)
+  b.tower(8.1, 3.5, -0.7, 3.3, 2.25, red, false)
+  b.add('box', dark, 8.1, 4.7, 0.43, 1.3, 2.55, 0.28)
+  for (const x of [5.5, 10.6]) {
+    b.add('box', red, x, 5.4, -0.91, 0.86, 1.7, 0.08)
+    b.add('box', gold, x, 5.4, -0.84, 0.35, 0.35, 0.06, 0, 0.785)
+  }
+  for (const [x, y, z, s] of [
+    [0.5, 1.4, 1, 1.5],
+    [3, 1.4, 2, 1.7],
+    [5.4, 1.4, 3, 1.46],
+    [1.2, 1.4, 3.7, 1.22],
+    [10, 1.5, 5, 2],
+    [13, 1.5, 6.5, 1.7],
+    [8, 1.5, 5.7, 1.2],
+    [-6, 2, 3, 1.6],
+  ])
+    b.house(x, y, z, s)
+  for (let i = -9; i < 1; i++) {
+    b.add('box', stone, i, 1.18, 5, 1.04, 0.55, 1.5)
+    if (i % 3 === 0) {
+      b.add('shaft', stone, i, 0, 5, 0.92, 3.5, 1.6)
+      b.add('lit', gold, i, 1.86, 5.6, 0.21, 0.48, 0.21)
+    }
+    for (const z of [4.35, 5.65]) b.add('box', stone, i, 1.56, z, 1, 0.3, 0.19)
+  }
+  for (let i = 0; i < 760; i++) {
+    const z = r() * 38 - 14,
+      x = r() * 41 - 20
+    b.add(
+      'box',
+      Math.abs(x) < r() * 2.4 ? '#ffe39a' : i % 2 ? '#669598' : '#3e727b',
+      x,
+      0.025,
+      z,
+      0.16 + r() * 1.38,
+      0.018,
+      0.025 + r() * 0.09,
+    )
+  }
+  for (let i = 0; i < 56; i++) {
+    const x = (r() > 0.5 ? 1 : -1) * (7 + r() * 8),
+      z = 14 + r() * 7
+    b.add('rock', '#283636', x, -1, z, 6, 3 + r() * 3, 6)
+    b.tree(x, 0.35, z, 2 + r() * 7, i % 2)
+  }
+  return b.group()
+}
+export function landscape(seed: string, i: number, j: number) {
+  const b = new Batch(),
+    r = rng(seed, i, j),
+    geo = new T.BufferGeometry(),
+    pos: number[] = [],
+    col: number[] = [],
+    f = frontier(seed, i, j)
+  const x0 = i * 48 - 24,
+    z0 = j * 48 - 24
+  for (let x = x0; x < x0 + 48; x += 2)
+    for (let z = z0; z < z0 + 48; z += 2) {
+      const y = terrain(seed, x, z),
+        t = new T.Color(
+          y < 0.6 ? '#b19c6d' : y > 5 ? '#776f64' : y > 2 ? '#576c42' : '#84934f',
+        ).multiplyScalar(0.86 + r() * 0.23)
+      for (const [a, c] of [
+        [0, 0],
+        [0, 2],
+        [2, 0],
+        [2, 0],
+        [0, 2],
+        [2, 2],
+      ]) {
+        pos.push(x + a, terrain(seed, x + a, z + c), z + c)
+        col.push(t.r, t.g, t.b)
+      }
+      if (y < 0.1) b.add('box', '#689da1', x + r(), 0.03, z, 1.24, 0.012, 0.09)
+      if ((Math.abs(x) < 29 && z > -11 && z < 47) || y < 1 || (f && Math.hypot(x - f.x, z - f.z) < 7))
+        continue
+      if (r() < 0.145) b.tree(x + r(), y, z + r(), 2 + r() * 4, r() < 0.13 ? 2 : r() < 0.5 ? 0 : 1)
+      else if (r() < 0.06) b.add('rock', '#7c796d', x, y, z, 1 + r() * 2, 1 + r() * 2, 2)
+    }
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  geo.setAttribute('color', new T.Float32BufferAttribute(col, 3))
+  geo.computeVertexNormals()
+  const group = b.group()
+  group.add(new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, flatShading: true })))
+  return group
+}
+export function town(w: World, center: Point) {
+  const b = new Batch(),
+    height = (x: number, z: number) => terrain(w.seed, x, z)
+  for (const a of w.buildings) {
+    const { x, z, tier: t, kind: k } = a,
+      y = height(x, z),
+      c = colors[a.owner]
+    if (Math.hypot(x - center.x, z - center.z) > 110) continue
+    if (!a.hp) {
+      b.add('rock', '#65534b', x, y, z, 2, 0.9, 1.7)
+      continue
+    }
+    if (k === 'Road') b.add('box', '#c4a16e', x, y + 0.015, z, 3.02, 0.05, 3.02)
+    else if (k === 'Keep') {
+      b.house(x, y, z, 2, 2)
+      for (const dx of [-1.8, 1.8])
+        for (const dz of [-1.66, 1.66]) b.tower(x + dx, y, z + dz, dz > 0 ? 2.6 : 3.6, 1.2, c)
+      b.wall(x, y, z - 1.7, 3.5, 2)
+      b.flag(x, y + 4, z, 2, c)
+      for (const dx of [-1.8, 1.8]) b.wall(x + dx, y, z, 3.2, 1.8, true)
+      b.horse(x + 3.8, y, z + 2.8)
+      b.cart(x - 4.4, y, z - 1.8)
+      for (let j = 0; j < 10; j++)
+        b.add('box', j % 2 ? '#d2a046' : '#bd842f', x - 10 + j * 0.44, y + 0.16, z - 5, 0.37, 0.32, 4.8)
+      for (const [dx, dz] of [
+        [-8, 3],
+        [-9, 5],
+        [9, -5],
+        [10, -4],
+        [-4, 8],
+        [7, 7],
+        [4, -7],
+      ])
+        b.tree(x + dx, y, z + dz, 2.8 + Math.sin(dx), dz === 7 ? 2 : 1)
+    } else if (k === 'Well') {
+      b.add('shaft', stone, x, y + 0.48, z, 1.45, 0.95, 1.45)
+      b.add('shaft', '#367885', x, y + 0.98, z, 1.12, 0.04, 1.12)
+      for (const dx of [-0.65, 0.65]) b.add('box', wood, x + dx, y + 1.3, z, 0.12, 1.35, 0.12)
+      b.add('roof', slate, x, y + 2, z, 1.8, 0.63, 1.75)
+    } else if (k === 'Wall') b.wall(x, y, z, 3, 2)
+    else if (k === 'Watchtower') b.tower(x, y, z, 3.5, 1.63, c)
+    else if (k === 'Bridge') {
+      b.add('box', t === 3 ? stone : wood, x, 0.88, z, 3.01, 0.47, 2.8)
+      for (const dz of [-1.3, 1.3]) {
+        b.add('box', t === 3 ? stone : wood, x, 1.31, z + dz, 3, 0.48, 0.18)
+        b.add('shaft', t === 3 ? stone : wood, x, 0.55, z + dz, 0.47, 2.34, 0.5)
+      }
+    } else {
+      b.house(x, y, z, 1.26, t, k === 'Workshop')
+      if (k === 'Market')
+        for (let i = -3; i <= 3; i++)
+          b.add('box', i % 2 ? red : '#ffdfa3', x + i * 0.29, y + 1.12, z + 1.3, 0.29, 0.1, 1, 0, 0, 0.27)
+    }
+  }
+  for (const f of Object.values(w.forts)) {
+    const { x, z } = f,
+      y = height(x, z)
+    if (Math.hypot(x - center.x, z - center.z) > 110) continue
+    if (f.status === 'Ruins') {
+      for (let j = 0; j < 14; j++)
+        b.add('rock', '#756357', x + Math.sin(j) * 3, y, z + Math.cos(j) * 3, 2, 1 + (j % 3), 1.7)
+      continue
+    }
+    const c = f.owner < 0 ? red : colors[f.owner]
+    for (const dx of [-3, 3]) {
+      b.wall(x + dx, y, z, 6, 1.85, true)
+      b.wall(x, y, z + dx, 6, 1.85)
+      for (const dz of [-3, 3]) b.tower(x + dx, y, z + dz, 2.8, 1.45, c, f.max > 100)
+    }
+    if (f.max > 150) b.tower(x, y, z, 5, 2.35, c)
+    else b.house(x, y, z, 1.7, 2)
+    b.flag(x, y + 3, z, 2, c)
+    b.add('box', gold, x, y + 0.5, z + 2, 1.2, 0.83, 0.77)
+    if (f.status === 'Active') for (let j = 0; j < Math.ceil(f.hp / 40); j++) b.person(x - 2 + j, y, z + 4, c)
+  }
+  for (const p of w.rocks) b.add('rock', '#665e53', p.x, height(p.x, p.z) + 0.3, p.z, 2, 2, 2)
+  return b.group()
+}
