@@ -1,3 +1,4 @@
+import { geography, coastPoint } from './geography.ts'
 import { type Fort, type Building, type Kind, type Point, decode, key, lot, rng } from './world.ts'
 
 // Deterministic scenery, shared by the renderer, physics, and the grid used for pathfinding.
@@ -16,7 +17,11 @@ export function districts(f: Fort, stores: Building[]) {
   const random = rng('quarters', f.x, f.z)
   const plots = new Set(c.plots)
   function add(p: Point, kind: Kind, tier = 1, turn = false) {
-    if (!plots.has(lot(p)) || Math.abs(p.x) < 5) return
+    if (
+      !plots.has(lot(p)) ||
+      (f.terrainKey ? geography(f.terrainKey).height(p.x, p.z) !== 1 : Math.abs(p.x) < 5)
+    )
+      return
     sites.push({
       x: p.x,
       z: p.z,
@@ -74,7 +79,26 @@ export function districts(f: Fort, stores: Building[]) {
   }
   if (c.port) {
     const p = decode(c.port)
-    add({ x: Math.sign(f.x) * 6, z: p.z }, 'Harbor')
+    if (f.terrainKey) {
+      const q = coastPoint(f.terrainKey, p)
+      if (q)
+        for (const [dx, dz] of [
+          [-3, 0],
+          [3, 0],
+          [0, -3],
+          [0, 3],
+        ]) {
+          const bank = { x: q.x + dx, z: q.z + dz }
+          if (
+            lot(bank) === c.port &&
+            geography(f.terrainKey).height(bank.x, bank.z) === 1 &&
+            !sites.some((t) => t.x === bank.x && t.z === bank.z)
+          ) {
+            add(bank, 'Harbor')
+            break
+          }
+        }
+    } else add({ x: Math.sign(f.x) * 6, z: p.z }, 'Harbor')
   }
   cache.set(f, { stamp, sites })
   return sites

@@ -1,3 +1,4 @@
+import { geography, tidal } from './geography.ts'
 import { develop, threshold, renown } from './frontier.ts'
 import {
   type World,
@@ -110,6 +111,7 @@ export function protectedBy(w: World, p: Point, owner: number, kind: string) {
 const regions = new Map<string, string>()
 export function region(seed: string, p: Point) {
   const original = seed
+  if (tidal(seed)) seed = seed.slice(6)
   if (seed.startsWith('marches:')) seed = seed.slice(8)
   if (seed.startsWith('age:')) seed = seed.slice(4)
   const q = parcel(p),
@@ -119,17 +121,21 @@ export function region(seed: string, p: Point) {
     const n = murmur(seed + '|' + key(q)) % 10
     regions.set(
       id,
-      h > 3
-        ? 'Mountains'
-        : Math.abs(q.x) < 20
-          ? 'Floodplain'
-          : n < 4
-            ? 'Forest'
-            : n < 7
-              ? 'Farmland'
-              : n < 9
-                ? 'Highlands'
-                : 'Meadow',
+      tidal(original) && h < 0.4
+        ? geography(original).coast(q.x, q.z) < 1
+          ? 'Sea'
+          : 'River'
+        : h > 3
+          ? 'Mountains'
+          : (tidal(original) ? geography(original).riverBank(q.x, q.z) < 19 : Math.abs(q.x) < 20)
+            ? 'Floodplain'
+            : n < 4
+              ? 'Forest'
+              : n < 7
+                ? 'Farmland'
+                : n < 9
+                  ? 'Highlands'
+                  : 'Meadow',
     )
   }
   return regions.get(id)!
@@ -271,7 +277,7 @@ export function negotiate(w: World, i: number, f: Fort, j: number) {
     if (enemies(f, i)) return notify(w, 'Agree to a truce first', '')
     if (!market(w, i)) return notify(w, 'Connect a market to a road first', '')
     c.routes[i] = goods[j]
-    msg = 'Export ' + goods[j] + ' every 30s'
+    msg = 'Export ' + goods[j] + ' every ' + caravanPeriod(w, v, f) + 's'
   }
   v.stock.report = c.lord + ' · ' + msg
   notify(w, v.stock.report)

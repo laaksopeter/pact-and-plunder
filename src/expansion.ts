@@ -176,10 +176,40 @@ const banks = [
   [-3, 0],
   [3, 0],
 ]
+// Choose a navigable course with a bias towards the requested heading. A bend
+// may require a sideways leg, or even a short turn away from the destination.
+function course(w: World, start: Point, north: boolean) {
+  const direction = north ? -1 : 1
+  const seen = new Set([key(start)])
+  const queue = [[start]]
+  let best = queue[0],
+    score = -Infinity
+  for (let j = 0; j < queue.length; j++) {
+    const path = queue[j],
+      last = path.at(-1)!
+    const reach = distance(start, last)
+    const value =
+      reach + direction * (last.z - start.z) * 0.72 - 0.23 * path.length - Math.max(-2, level(w, last))
+    if (value > score) {
+      score = value
+      best = path
+    }
+    if (path.length >= 13) continue
+    for (const [dx, dz] of banks) {
+      const p = { x: last.x + dx, z: last.z + dz },
+        id = key(p)
+      if (seen.has(id)) continue
+      seen.add(id)
+      if (level(w, p) < 0.4 && level(w, { x: p.x - dx / 2, z: p.z - dz / 2 }) < 0.4) queue.push([...path, p])
+    }
+  }
+  return best
+}
 // Follow owned canals to an owned shore. Open water beyond the mouth is shared.
 export function channel(w: World, i: number, harbor: Point & { north?: boolean }) {
   const canals = new Set(w.buildings.filter((b) => b.kind === 'Canal' && b.hp && b.owner === i).map(key))
   const paths: Point[][] = [[{ x: harbor.x, z: harbor.z }]]
+  let fallback: Point[] = []
   for (let n = 0; n < paths.length; n++) {
     const path = paths[n],
       last = path.at(-1)!
@@ -187,6 +217,14 @@ export function channel(w: World, i: number, harbor: Point & { north?: boolean }
       const p = { x: last.x + dx, z: last.z + dz }
       if (w.land[lot(p)] !== i) continue
       if (level(w, p) < 0.4) {
+        if (w.geography) {
+          const sailing = course(w, p, !!harbor.north)
+          if (sailing.length < 2) continue
+          const route = [...path.slice(1), ...sailing]
+          if (sailing.length >= 10) return route
+          if (route.length > fallback.length) fallback = route
+          continue
+        }
         const route = [...path.slice(1), p]
         for (let k = 1; k <= 12; k++) {
           const next = { x: p.x, z: p.z + (harbor.north ? -3 : 3) * k }
@@ -198,13 +236,13 @@ export function channel(w: World, i: number, harbor: Point & { north?: boolean }
       if (canals.delete(key(p))) paths.push([...path, p])
     }
   }
-  return []
+  return fallback
 }
 export function launch(w: World, i: number, b: Building, patrol: boolean, good: string) {
   const v = w.v[i],
     cost = patrol ? 165 : 90
   if (b.owner !== i || !b.hp || b.kind !== 'Harbor') return
-  if (channel(w, i, b).length < 2) return notify(w, 'Connect a canal to an owned riverbank', '')
+  if (channel(w, i, b).length < 2) return notify(w, 'Connect a canal to a shore you own', '')
   if (v.gold < cost || v.wood < 30) return notify(w, 'Insufficient gold or timber', '')
   const kind = patrol ? 'Patrol' : 'Trader'
   b.fleet ??= []
@@ -225,8 +263,14 @@ export function sail(w: World) {
     for (const ship of b.fleet) {
       if (ship.index >= route.length) ship.index = 0
       const pos = route[ship.index]
-      ship.x = pos.x + (level(w, pos) < 0.4 ? (ship.kind === 'Trader' ? -0.75 : 0.75) : 0)
-      ship.z = pos.z
+      const offset = ship.kind === 'Trader' ? -0.75 : 0.75
+      const next = route[Math.min(route.length - 1, ship.index + 1)],
+        prev = route[Math.max(0, ship.index - 1)]
+      const vertical = Math.abs(next.z - prev.z) >= Math.abs(next.x - prev.x)
+      const lane = { x: pos.x + (vertical ? offset : 0), z: pos.z + (vertical ? 0 : offset) }
+      const safe = level(w, pos) < 0.4 && level(w, lane) < 0.4
+      ship.x = safe ? lane.x : pos.x
+      ship.z = safe ? lane.z : pos.z
       if (ship.kind === 'Trader') {
         const g = b.export || 'timber'
         if (!ship.index && !ship.cargo) {

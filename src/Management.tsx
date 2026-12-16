@@ -170,11 +170,11 @@ export function Infrastructure({ b }: { b: Building }) {
   if (b.kind !== 'Harbor') return null
   const route = channel(w, i, b),
     ships = b.fleet ?? []
-  if (route.length < 2) return <p>Port idle. Connect a canal to a river plot you control.</p>
+  if (route.length < 2) return <p>Port idle. Connect to a river or sea plot you control.</p>
   return (
     <>
       <label>
-        River fleet · {b.north ? 'North' : 'South'} · {route.length * 3} m route
+        Fleet · {b.north ? 'Prefer north' : 'Prefer south'} · {route.length * 3} m route
       </label>
       <button className="wide" onClick={() => cmd('heading', p)}>
         Sail {b.north ? 'south' : 'north'} instead

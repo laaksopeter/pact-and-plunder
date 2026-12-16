@@ -2,9 +2,13 @@
 
 [Play on GitHub Pages](https://laaksopeter.github.io/pact-and-plunder/)
 
-Use a desktop browser with WebGL, a mouse and a keyboard. Choose **New Realm**, set one to four villages and a seed, then select each numbered seat to choose its capital. **World** shows the two empires and two kingdoms, their borders and the river. Hover for coordinates, select a plot and use **Local** for precise resources. You can also use the arrow keys on the world map. Click **Create Realm** to open the lobby. Copy the invite link after the room is online. Each friend chooses an open village. The host can start immediately, and guests can join a running session.
+Use a desktop browser with WebGL, a mouse and a keyboard. Choose **New Realm**, set one to four villages and a seed, then select each numbered seat to choose its capital. **World** shows both empires and both kingdoms, their borders, seas, rivers and mountain ranges. Hover for coordinates, select a plot and use **Local** for precise resources. You can also use the arrow keys on the world map. Click **Create Realm** to open the lobby. Copy the invite link after the room is online. Each friend chooses an open village. The host can start immediately, and guests can join a running session.
 
-Use **Trade road** to start with a public route to the river. **Frontier** moves your keep away from the highway. **Remote** places you beyond the mountain belt and keeps new courts at least 200 m away at founding. Remaining land still costs gold and materials. The report gives the distance and export interval to the nearest great power. In new worlds, protection requires a capital within 440 m. Local villages can still become trading partners. Older campaigns retain their terrain, trade intervals and eligibility for protection.
+Each **New Realm** rolls a fresh seed. Click the dice to roll again or type a seed exactly, including its capitalization. Changing the seed resets the seat markers. The same seed recreates the geography and capital locations. Use the same seat coordinates too if you want the same starting borders and local courts.
+
+Try **Riverfall** for a broad mainland with a winding river, **Elves** for islands and narrow straits, or **Birch** for a coastal start. Rivers change width as they wind through the landscape. Two central crossings keep the opening roads connected. Mountains form separate ranges with passes between them. Island powers can hold territory across the water.
+
+Use **Trade road** to start with a public route to the river. **Frontier** moves your keep away from the highway. **Remote** seeks distant land outside royal protection and keeps new courts at least 200 m away at founding. **Coast** finds a dry site near the sea. Check adjacent plots in **Land** before planning a port. Remaining land still costs gold and materials. The report gives the distance and export interval to the nearest great power. In new worlds, protection requires a capital within 440 m. Local villages can still become trading partners. Older campaigns retain their terrain, trade intervals and eligibility for protection.
 
 ## Controls
 
@@ -79,7 +83,7 @@ In Build, select Trades. Place sites beside a road connected to a keep, outpost 
 | Smithy | 2 ore and 2 timber provide 1 arms up to a reserve of 24. Each arms saves 15 gold on a recruit |
 | Weaver | 1 spare ration produces 1 cloth, up to a reserve of 40 |
 
-## Raids and river trade
+## Raids and sea trade
 
 A treasury moves gold from your keep and adds 6% building revenue once per village. Storehouses hold supplies. Each working vault of the same type represents an equal share of the pooled balance. Raiders seek these sites. If a player has no treasury, the keep holds their gold. AI courts have a gold seal southwest of the center and food barrels northeast. Stealing grain can change the next harvest decision.
 
@@ -89,7 +93,7 @@ Move 14 metres from the pickup before suspicion reaches 100%. Nearby defenders, 
 
 Getting caught returns the goods, harms your reputation and ends any alliance with the victim. The fine depends on the relationship, ruler temperament, amount stolen and your standing. Open **Frontier** within two game minutes to pay or refuse. Payment settles this incident, but lost trust takes longer to rebuild. Refusing or missing the deadline costs more reputation. Hostile or warlike AI rulers will also send a retaliatory raid after 30 seconds unless you make peace or the court falls. Other players decide for themselves whether to retaliate.
 
-Buy a river plot in **Land**. In **Build → Trades**, place a harbor on dry land beside your own water or dig a canal from the shoreline. Drag diagonally for an L. A broken canal suspends sailing until repaired. Select the harbor to launch a trader for 90 gold and 30 timber or a patrol for 165 gold and 30 timber. Each port supports one of each. Pick an export when commissioning the trader. It sells five units at an off-map river market per voyage and keeps 20 food in reserve when shipping rations. Choose north or south for the fleet. Patrols intercept hostile ships and raiders along that route.
+Buy a river or coastal plot in **Land**. In **Build → Trades**, place a harbor on dry land beside your own water or dig a canal from the shoreline. Drag diagonally for an L. A broken canal suspends sailing until repaired. Select the harbor to launch a trader for 90 gold and 30 timber or a patrol for 165 gold and 30 timber. Each port supports one of each. Pick an export when commissioning the trader. It sells five units at an off-map market per voyage and keeps 20 food in reserve when shipping rations. Choose a preferred heading. Ships follow the channel around bends and can turn sideways at a headland. The shore and canal must be yours. The open water beyond is shared. Patrols intercept hostile ships and raiders along that route.
 
 ## Disaster planning
 
@@ -151,6 +155,7 @@ Use Node 22.18+ and run `npm ci`, then `npm run dev`. To test the production bui
 npx playwright install chromium --only-shell
 node --experimental-strip-types simulation.mjs
 node --experimental-strip-types frontline.mjs
+node --experimental-strip-types geography.mjs
 node expansion.mjs
 node kingdoms.mjs
 node founding.mjs
@@ -174,6 +179,6 @@ The reunion check runs four browser profiles, tests a reconnect during play and 
 
 ### Riverfall timing checks
 
-In the current solo growth test, Hawthorn reached 572 residents and 14 plots in two simulated hours, with 24,275 gold before placing the 13,745-gold Kingdom. The test uses scripted construction and management. It does not time a conquest.
+In the current solo growth test, Hawthorn reached 570 residents and 14 plots in 2 hours 7 minutes of simulation, with 27,254 gold before placing the 13,745-gold Kingdom. The test uses scripted construction and management. It does not time a conquest.
 
-For the separate Solenne stress test, run `RESUPPLY=1 node siege-benchmark.mjs Solenne 180 1800`. The attacker receives troops, population, a treasury and supplies at the beginning. The clock starts with the march and includes replacements every 150 game seconds. The first contact came at 1m 38s. Solenne fell at 15m 54s after 401 replacements. The previous 22m 40s figure used the old movement rules. Neither test includes building up from eight settlers.
+For the separate Solenne stress test, run `RESUPPLY=1 node siege-benchmark.mjs Solenne 180 1800`. The attacker receives troops, population, a treasury and supplies at the beginning. The clock starts with the march and includes replacements every 150 game seconds. Earlier Solenne runs used different maps and garrisons. Repeat the test after changing geography or troop rules before comparing times.

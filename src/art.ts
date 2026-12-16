@@ -1,3 +1,4 @@
+import { geography, tidal } from './geography'
 import { sentries } from './crowd'
 import { known } from './frontier'
 import { region } from './economy'
@@ -491,6 +492,48 @@ export function vista() {
   }
   return b.group()
 }
+// A continuous surface for natural water. The signed distance to land is
+// interpolated on the same triangles that the shore and Hero collider use.
+function seaMesh(vertices: number[], depths: number[]) {
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+  geo.setAttribute('depthToBank', new T.Float32BufferAttribute(depths, 1))
+  geo.computeVertexNormals()
+  const sea = new T.MeshStandardMaterial({ roughness: 0.34 })
+  sea.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = tide
+    shader.vertexShader =
+      'attribute float depthToBank; varying float vDepth; varying vec2 vWorld;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvDepth=depthToBank; vWorld=position.xz;',
+      )
+    shader.fragmentShader =
+      'uniform float uTime; varying float vDepth; varying vec2 vWorld;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `
+     #include <color_fragment>
+     float reach=max(0.,-vDepth);
+     vec2 seaUV=vWorld*vec2(0.86,1.75);
+     float wind=sin(seaUV.x*0.12+seaUV.y*0.23+uTime*0.4);
+     float swell=sin(seaUV.y+sin(seaUV.x*0.45)+1.6*wind+uTime*0.92);
+     float wash=cos(seaUV.x*1.43-seaUV.y*1.83+uTime*0.79+1.7*swell);
+     float crests=sin(seaUV.y*2.85+1.06*wash+uTime*1.34+wind);
+     float breaker=smoothstep(0.2,0.89,sin(reach*2.43-uTime*1.45+0.7*wash));
+     float foam=(1.-smoothstep(0.04,2.1,reach))*(0.29+0.47*breaker);
+     float sheen=smoothstep(0.78,1.,crests)*smoothstep(0.73,1.,swell)*smoothstep(-0.1,0.6,wash)*(0.59+0.4*wind);
+     vec3 shelf=mix(vec3(0.063,0.48,0.44),vec3(0.008,0.19,0.26),smoothstep(0.,6.,reach));
+     vec3 current=mix(shelf,vec3(0.009,0.068,0.14),smoothstep(4.,40.,reach));
+     current*=1.+0.065*crests+0.09*wash+0.086*swell;
+     diffuseColor.rgb=mix(current,vec3(0.65,0.89,0.79),foam)+vec3(0.31,0.41,0.4)*sheen;
+   `,
+      )
+  }
+  const mesh = new T.Mesh(geo, sea)
+  mesh.receiveShadow = true
+  return mesh
+}
 export function landscape(seed: string, i: number, j: number, cleared: string) {
   const b = new Batch(),
     r = rng(seed, i, j),
@@ -498,13 +541,19 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
     pos: number[] = [],
     col: number[] = [],
     clear = cleared ? cleared.split(';').map((a) => a.split(',').map(Number)) : []
+  const g = tidal(seed) ? geography(seed) : null
+  const sea: number[] = [],
+    depths: number[] = []
+  const sand = new T.Color('#e2cb92'),
+    groundTint = new T.Color()
   const x0 = i * 48 - 24,
     z0 = j * 48 - 24
   for (let x = x0; x < x0 + 48; x += 2)
     for (let z = z0; z < z0 + 48; z += 2) {
       const y = terrain(seed, x, z),
+        bank = g?.bank(x, z) ?? y,
         t = new T.Color(
-          y < 0.6 ? '#b19c6d' : y > 5 ? '#776f64' : y > 2 ? '#596f48' : '#88a65d',
+          y > 17 ? '#cdc4ad' : y > 7 ? '#827f72' : y > 2 ? '#596f48' : '#88a65d',
         ).multiplyScalar(0.95 + r() * 0.09)
       for (const [a, c] of [
         [0, 0],
@@ -514,12 +563,24 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
         [0, 2],
         [2, 2],
       ]) {
-        pos.push(x + a, terrain(seed, x + a, z + c), z + c)
+        const elevation = terrain(seed, x + a, z + c)
+        pos.push(x + a, elevation, z + c)
+        const shore = bank < 12 ? (g?.bank(x + a, z + c) ?? elevation) : bank
+        if (bank < 12) {
+          sea.push(x + a, 0, z + c)
+          depths.push(shore)
+        }
         const patch =
           Math.sin((x + a) * 0.68 + Math.sin((z + c) * 0.58)) + Math.cos((z + c) * 0.24 + (x + a) * 0.18)
-        col.push(t.r * (1 + 0.14 * patch), t.g * (1 + 0.071 * patch), t.b * (1 - 0.026 * patch))
+        const blend = T.MathUtils.smoothstep(shore + patch * 0.3, g ? 1.8 : 0.15, g ? 5.1 : 0.98)
+        groundTint.copy(sand).lerp(t, blend)
+        col.push(
+          groundTint.r * (1 + 0.13 * patch),
+          groundTint.g * (1 + 0.07 * patch),
+          groundTint.b * (1 - 0.026 * patch),
+        )
       }
-      if (y < 0.1) b.add('box', '#689da1', x + r(), 0.03, z, 1.24, 0.012, 0.09)
+      if (y < 0.1) r() // keep trees in older realms at their original positions
       if (y < 1) continue
       const chance = r(),
         dx = r(),
@@ -528,6 +589,24 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
         type = r()
       if (clear.some(([a, b, radius]) => Math.abs(x + dx - a) < radius && Math.abs(z + dz - b) < radius))
         continue
+      if (g && bank < 3.8) {
+        if (chance < 0.125) b.add('rock', '#918c78', x + dx, y - 0.12, z + dz, 0.51 + dx, 0.65, 0.71 + dz)
+        if (type < 0.25)
+          for (let n = -1; n <= 1; n++)
+            b.add(
+              'pine',
+              n ? '#7f953d' : '#acb550',
+              x + dx + n * 0.14,
+              y + 0.26,
+              z + dz,
+              0.15,
+              0.61 + dx * 0.27,
+              0.14,
+              0,
+              n * 0.26,
+            )
+        continue
+      }
       const area = region(seed, { x, z })
       const trees =
         area === 'Forest'
@@ -557,6 +636,7 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
   const ground = new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, flatShading: true }))
   ground.receiveShadow = true
   group.add(ground)
+  if (sea.length) group.add(seaMesh(sea, depths))
   return group
 }
 export function town(w: World, center: Point, seat = 0) {
@@ -907,10 +987,14 @@ export function town(w: World, center: Point, seat = 0) {
       for (const q of [-1, 1]) b.add('box', '#79d6cb', x + q * 0.87, y + 1.3, z + 1.13, 0.42, 0.5, 0.12)
     } else if (k === 'Watchtower') b.tower(x, y, z, 3.5, 1.63, c)
     else if (k === 'Bridge') {
-      b.add('box', t === 3 ? stone : wood, x, 0.88, z, 3.01, 0.47, 2.8)
-      for (const dz of [-1.3, 1.3]) {
-        b.add('box', t === 3 ? stone : wood, x, 1.31, z + dz, 3, 0.48, 0.18)
-        b.add('shaft', t === 3 ? stone : wood, x, 0.55, z + dz, 0.47, 2.34, 0.5)
+      const c = t === 3 ? stone : wood,
+        angle = a.turn ? Math.PI / 2 : 0
+      b.add('box', c, x, 0.88, z, 3.01, 0.47, 2.8, angle)
+      for (const side of [-1.3, 1.3]) {
+        const bx = x + (a.turn ? side : 0),
+          bz = z + (a.turn ? 0 : side)
+        b.add('box', c, bx, 1.31, bz, 3, 0.48, 0.18, angle)
+        b.add('shaft', c, bx, 0.55, bz, 0.47, 2.34, 0.5)
       }
     } else {
       const roof =

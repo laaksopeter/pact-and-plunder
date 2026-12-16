@@ -1,3 +1,4 @@
+import { geography, coastPoint } from './geography.ts'
 import {
   type Point,
   type World,
@@ -8,6 +9,7 @@ import {
   distance,
   rng,
   level,
+  mapSeed,
   notify,
   stats,
   SIZE,
@@ -59,8 +61,13 @@ export function claim(w: World, f: Fort, id: string) {
   w.domains[id] = f.id
   c.plots.push(id)
   const p = decode(id)
-  if (!p.x && !c.port) c.port = id
-  if (c.plots.length >= 5 && p.x && distance(f, p) >= 63 && c.posts.every((k) => distance(p, decode(k)) > 58))
+  if (!c.port && (w.geography ? coastPoint(mapSeed(w), p) : !p.x)) c.port = id
+  if (
+    c.plots.length >= 5 &&
+    (w.geography ? geography(mapSeed(w)).flat(p.x, p.z, 9) : p.x) &&
+    distance(f, p) >= 63 &&
+    c.posts.every((k) => distance(p, decode(k)) > 58)
+  )
     c.posts.push(id)
 }
 function strip(w: World, f: Fort, id: string) {
@@ -84,7 +91,7 @@ function eligible(w: World, p: Point) {
   return (
     !w.domains![key(p)] &&
     w.land[key(p)] === undefined &&
-    (p.x === 0 || level(w, p) > 0.8) &&
+    (w.geography ? level(w, p) >= 0.8 : p.x === 0 || level(w, p) > 0.8) &&
     !w.v.some((v) => distance(v, p) < 75) &&
     !w.buildings.some((b) => b.public && lot(b) === key(p))
   )
@@ -130,11 +137,36 @@ function seat(w: World, f: Fort, rank: number, count?: number) {
   claim(w, f, key(f))
   const pending = [{ x: f.x, z: f.z }],
     seen = new Set([key(f)])
+  const available = (p: Point) =>
+    eligible(w, p) &&
+    (!w.geography ||
+      sitesFor(w).every(
+        (site) =>
+          (site.x === f.x && site.z === f.z) || Math.abs(site.x - p.x) > 45 || Math.abs(site.z - p.z) > 45,
+      ))
   for (let i = 0; i < pending.length && f.crown.plots.length < territory; i++) {
     for (const p of neighbors(pending[i])) {
       if (seen.has(key(p))) continue
       seen.add(key(p))
-      if (eligible(w, p)) pending.push(p)
+      if (available(p)) pending.push(p)
+    }
+    // After settling an island, a great power can cross a strait to another shore.
+    if (w.geography && rank >= 4 && i + 1 === pending.length) {
+      let overseas: Point | undefined
+      for (let ring = 2; ring <= 26 && !overseas; ring++) {
+        const options: Point[] = []
+        for (let a = -ring; a <= ring; a++)
+          for (let b = -ring; b <= ring; b++) {
+            if (Math.max(Math.abs(a), Math.abs(b)) !== ring) continue
+            const p = { x: f.x + a * SIZE, z: f.z + b * SIZE }
+            if (!seen.has(key(p)) && available(p) && level(w, p) === 1) options.push(p)
+          }
+        overseas = options.sort((a, b) => distance(f, a) - distance(f, b))[0]
+      }
+      if (overseas) {
+        pending.push(overseas)
+        seen.add(key(overseas))
+      }
     }
     pending.splice(
       i + 1,
@@ -144,14 +176,67 @@ function seat(w: World, f: Fort, rank: number, count?: number) {
     if (pending[i + 1]) claim(w, f, key(pending[i + 1]))
   }
 }
-export const capitals = [
-  [-11, 3, 5, 'Veyr'],
-  [11, 0, 5, 'Solenne'],
-  [-2, -9, 4, 'Alderreach'],
-  [2, 12, 4, 'Dawnmere'],
-  [5, -6, 3, 'Harrow'],
-  [-5, 9, 3, 'Cairn'],
+const courtsAtFounding = [
+  ['Veyr', 5, '#9e3c4a'],
+  ['Solenne', 5, '#3a708b'],
+  ['Alderreach', 4, '#8262a7'],
+  ['Dawnmere', 4, '#429076'],
+  ['Harrow', 3, '#b2843d'],
+  ['Cairn', 3, '#6977b3'],
 ] as const
+const seatsByWorld = new WeakMap<World, Point[]>()
+// Choose centres before distributing land. Re-selecting a player plot cannot move a rival capital.
+function sitesFor(w: World) {
+  const cached = seatsByWorld.get(w)
+  if (cached) return cached
+  const sites: Point[] = []
+  const g = geography(mapSeed(w)),
+    r = rng(w.seed + ' capital sites', 0, 0)
+  const start = r() * Math.PI * 2
+  const candidates = []
+  for (let x = -660; x <= 660; x += 33)
+    for (let z = -528; z <= 660; z += 33) {
+      const d = Math.hypot(x, z - 66)
+      if (d < 284 || d > 660 || !g.flat(x, z, 12)) continue
+      candidates.push({ x, z })
+    }
+  for (const [n, [, rank]] of courtsAtFounding.entries()) {
+    const angle = start + [0, Math.PI, Math.PI / 2, -Math.PI / 2, 0.8, -2.3][n] + (r() - 0.5) * 1.25
+    const radius = (rank === 3 ? 255 : rank === 4 ? 292 : 365) + r() * (rank === 3 ? 145 : 235)
+    const target = { x: Math.cos(angle) * radius, z: 66 + Math.sin(angle) * radius }
+    // Prefer an uninterrupted district, but keep space between powers on smaller continents.
+    const options = candidates
+      .map((p) => ({ p, score: distance(p, target) + r() * 85 }))
+      .sort((a, b) => a.score - b.score)
+    let pick: Point | undefined
+    for (const [space, footprint] of [
+      [rank === 3 ? 210 : 360, rank === 5 ? 48 : rank === 4 ? 36 : 24],
+      [rank === 3 ? 180 : 286, 24],
+      [150, 12],
+      [99, 12],
+    ]) {
+      pick = options.find(
+        ({ p }) => sites.every((t) => distance(t, p) >= space) && g.flat(p.x, p.z, footprint),
+      )?.p
+      if (pick) break
+    }
+    // Very small archipelagos can run out of roomy candidates in this band.
+    // Continue across the map before accepting a cramped throne site.
+    if (!pick)
+      for (let x = -891; x <= 891 && !pick; x += 33)
+        for (let z = -594; z <= 726; z += 33) {
+          const p = { x, z }
+          if (Math.hypot(x, z - 66) >= 265 && sites.every((t) => distance(t, p) >= 150) && g.flat(x, z, 12)) {
+            pick = p
+            break
+          }
+        }
+    if (!pick) throw Error('No land for ' + courtsAtFounding[n][0])
+    sites.push(pick)
+  }
+  seatsByWorld.set(w, sites)
+  return sites
+}
 
 // Establish the great powers first. Smaller seats fill gaps around them and leave the founding valley open.
 export function found(w: World) {
@@ -160,11 +245,13 @@ export function found(w: World) {
   w.chronicle = []
   w.forts = {}
   const majors: Fort[] = []
-  for (const [n, [x, z, rank, name]] of capitals.entries()) {
-    const f = frontier('age:' + w.seed, x, z)!
+  for (const [n, [name, rank, color]] of courtsAtFounding.entries()) {
+    const { x, z } = sitesFor(w)[n]
+    const f = frontier(mapSeed(w), x / SIZE, z / SIZE, true)!
     seat(w, f, rank)
     f.name = name + ' ' + ranks[rank]
-    f.crown!.color = ['#9e3c4a', '#3a708b', '#8262a7', '#429076', '#b2843d', '#6977b3'][n]
+    f.foundingCity = true
+    f.crown!.color = color
     majors.push(f)
   }
   const others = initial.sort(
@@ -172,18 +259,42 @@ export function found(w: World) {
   )
   let n = 0
   for (const f of others) {
-    if (!eligible(w, f) || w.v.some((v) => distance(v, f) < buffer(w, v))) continue
+    if (
+      !eligible(w, f) ||
+      w.v.some((v) => distance(v, f) < buffer(w, v)) ||
+      majors.some((m) => distance(m, f) < 68)
+    )
+      continue
     const rank = [0, 1, 0, 2, 1, 2, 0, 3][n++ % 8]
     seat(w, f, rank)
   }
-  const [west, east, north, south, port, ridge] = majors
-  connect(west, east, 'Rivalry')
-  connect(west, north, 'Alliance')
-  connect(east, south, 'Alliance')
-  connect(north, port, 'War')
-  connect(south, ridge, 'War')
-  connect(port, east, 'Trade')
-  connect(west, ridge, 'Trade')
+  // Thinly settled islands may leave gaps in the local mix. Scout farther
+  // out for dry, unclaimed sites without reducing any village's starting buffer.
+  if (n < 4) {
+    outer: for (let r = 14; r <= 36; r++)
+      for (let x = -r; x <= r; x++)
+        for (let z = 2 - r; z <= 2 + r; z++) {
+          if (Math.max(Math.abs(x), Math.abs(z - 2)) !== r) continue
+          const f = frontier(mapSeed(w), x, z)
+          if (
+            !f ||
+            !eligible(w, f) ||
+            w.v.some((v) => distance(f, v) < buffer(w, v)) ||
+            majors.some((m) => distance(m, f) < 68)
+          )
+            continue
+          seat(w, f, [0, 1, 0, 2][n++])
+          if (n >= 4) break outer
+        }
+  }
+  const [veyr, solenne, alderreach, dawnmere, harrow, cairn] = majors
+  connect(veyr, solenne, 'Rivalry')
+  connect(veyr, alderreach, 'Alliance')
+  connect(solenne, dawnmere, 'Alliance')
+  connect(alderreach, harrow, 'War')
+  connect(dawnmere, cairn, 'War')
+  connect(harrow, solenne, 'Trade')
+  connect(veyr, cairn, 'Trade')
   const courts = Object.values(w.forts)
   for (const f of courts.slice(6)) {
     const nearest = courts.filter((t) => t !== f).sort((a, b) => distance(a, f) - distance(b, f))
@@ -197,7 +308,7 @@ export function found(w: World) {
   }
   w.chronicle.push(
     'The imperial succession divided Veyr and Solenne 86 years ago.',
-    'Alderreach and Harrow dispute the northern passes.',
+    'Alderreach and Harrow dispute the old trade routes.',
     'Dawnmere broke the peace with Cairn last winter.',
   )
 }
@@ -270,7 +381,9 @@ export function politics(w: World, onFall: (f: Fort, alive: boolean) => void) {
       c.plots.length < extent[c.rank + 1] + 6
     ) {
       const possible = borders(w, f).filter(
-        (k) => eligible(w, decode(k)) && Math.abs(decode(k).x) < 510 && Math.abs(decode(k).z - 66) < 480,
+        (k) =>
+          eligible(w, decode(k)) &&
+          (w.geography || (Math.abs(decode(k).x) < 510 && Math.abs(decode(k).z - 66) < 480)),
       )
       if (possible.length) {
         const target = possible[Math.floor(r() * possible.length)]

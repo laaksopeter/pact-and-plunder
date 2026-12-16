@@ -16,21 +16,21 @@ build('Farm', 9, 3)
 build('House', -9, 3)
 build('House', -3, -3)
 build('House', 3, 6)
-// Buy toward the northwest first, before the border town can take the corner.
+// Secure the contested edge of the new Riverfall site early.
 const targets = [
   '-33,0',
   '-33,66',
   '-33,-33',
-  '-33,99',
   '-66,33',
-  '-66,0',
-  '-66,-33',
-  '-99,-33',
-  '-132,-33',
-  '-132,0',
-  '-132,33',
-  '-99,0',
   '-99,33',
+  '-132,33',
+  '-132,66',
+  '-132,0',
+  '-33,99',
+  '-66,0',
+  '-66,66',
+  '-99,0',
+  '-99,66',
 ]
 const towns = ['-33,0', '-33,66']
 for (let t = 0; t <= 9000; t++) {
@@ -73,11 +73,11 @@ for (let t = 0; t <= 9000; t++) {
       }
     if (targets.length && !administration(w, 0).reason) {
       const k = targets[0]
-      assert(!w.domains[k], 'Lost the planned site to ' + w.domains[k])
+      assert(!w.domains[k], 'Lost ' + k + ' at ' + w.time + ' to ' + w.domains[k])
       call('buy', decode(k))
       if (w.land[k] === 0) targets.shift()
     }
-    if (!targets.length && !preview(w, 0, 'Kingdom', { x: -99, z: 0 }).reason) {
+    if (!targets.length && !preview(w, 0, 'Kingdom', { x: -99, z: 33 }).reason) {
       break
     }
   }
@@ -89,7 +89,7 @@ assert.equal(targets.length, 0)
 const start = stats(w, 0)
 assert.equal(start.plots, 14)
 assert(w.time >= 5400 && w.time <= 9000)
-const p = { x: -99, z: 0 },
+const p = { x: -99, z: 33 },
   plan = preview(w, 0, 'Kingdom', p)
 assert.equal(plan.reason, '')
 assert(v.gold >= plan.gold && v.gold < 40000, 'Late treasury outside the expected range')

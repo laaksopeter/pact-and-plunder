@@ -1013,13 +1013,13 @@ function Play() {
           )),
         )}
       <Effects />
-      <mesh position={[cx * 48, 0, cz * 48]} rotation-x={-Math.PI / 2}>
+      <mesh position={[cx * 48, -0.09, cz * 48]} rotation-x={-Math.PI / 2}>
         <planeGeometry args={[300, 300]} />
-        <meshStandardMaterial color="#32777f" />
+        <meshStandardMaterial color="#174b64" />
       </mesh>
       {w.events.map((e, i) =>
         e.kind === 'Flood' ? (
-          <mesh key={i} position={[0, 1.24, e.z]}>
+          <mesh key={i} position={[e.x, 1.24, e.z]}>
             <boxGeometry args={[23, 0.06, 48]} />
             <meshStandardMaterial color="#357680" transparent opacity={0.85} />
           </mesh>

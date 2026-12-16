@@ -1,24 +1,26 @@
+import { waterSheet } from './mapWater'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Castle, Trees, Wheat, Mountain, Waves, Crown, Compass } from 'lucide-react'
 import { distance, key, decode, realm, mapSeed, colors, rng, type Point, type World } from './world'
 import { region, caravanPeriod } from './economy'
 import { onTradeRoad, inReach, isRemote } from './realms'
-import { at, width, height, siteReason, suggestion } from './origins'
+import { bySea, at, width, height, siteReason, suggestion } from './origins'
 
 const biomes = {
   Forest: [Trees, '+4 timber', '#426b56'],
   Farmland: [Wheat, '+3 food', '#bf9856'],
   Highlands: [Mountain, '+2 stone or ore', '#968579'],
   Meadow: [Wheat, '+1 food', '#8fa465'],
-  Floodplain: [Waves, '+3 food', '#4c99b4'],
+  Floodplain: [Waves, '+3 food', '#789b69'],
+  Sea: [Waves, 'Sea', '#276782'],
+  River: [Waves, 'River', '#5ab6d7'],
   Mountains: [Mountain, '+3 stone or ore', '#56626d'],
 } as const
 function area(w: World, p: Point) {
-  const edge = Math.max(Math.abs(p.x), Math.abs(p.z - 66))
-  return edge > 495 && edge < 726 && p.x ? 'Mountains' : (region(mapSeed(w), p) as keyof typeof biomes)
+  return region(mapSeed(w), p) as keyof typeof biomes
 }
 const pixel = (p: Point) => [36.5 + p.x / 33, 24.5 + p.z / 33]
-function chart(el: HTMLCanvasElement, w: World, selected: number) {
+function chart(el: HTMLCanvasElement, w: World, selected: number, hydro: HTMLCanvasElement) {
   const c = el.getContext('2d')!
   c.setTransform(16, 0, 0, 16, 0, 0)
   c.clearRect(0, 0, width, height)
@@ -34,7 +36,7 @@ function chart(el: HTMLCanvasElement, w: World, selected: number) {
     for (let x = 0; x < width; x++) {
       const biome = area(w, at(x, y))
       cells.push({ x, y, biome })
-      wash.fillStyle = biomes[biome][2]
+      wash.fillStyle = biome === 'River' ? biomes.Floodplain[2] : biomes[biome][2]
       wash.fillRect(x, y, 1, 1)
     }
   c.save()
@@ -71,7 +73,7 @@ function chart(el: HTMLCanvasElement, w: World, selected: number) {
   for (const { x, y, biome } of cells) {
     const a = x + r(),
       b = y + r()
-    if (biome === 'Mountains' && r() < 0.21) peak(a, b + 0.94, 1.33 + r() * 1.87)
+    if (biome === 'Mountains' && r() < 0.32) peak(a, b + 0.94, 1.33 + r() * 1.87)
     if (biome === 'Highlands' && r() < 0.31) peak(a, b + 0.39, 0.69 + r() * 0.65)
     if (biome === 'Forest' && r() < 0.55) {
       for (let j = 0; j < 3; j++) peak(a + (j - 1) * 0.43, b + 0.41 + j * 0.19, 0.62 + r() * 0.66, true)
@@ -82,17 +84,7 @@ function chart(el: HTMLCanvasElement, w: World, selected: number) {
       c.fillRect(a - 0.2, b + 0.19, 0.42, 0.1)
     }
   }
-  c.beginPath()
-  for (let n = 0; n <= height * 4; n++) {
-    const y = n / 4
-    c.lineTo(36.5 + 0.18 * Math.sin(y * 1.48) * Math.min(1, Math.max(0, Math.abs(y - 26.5) - 15)), y)
-  }
-  c.lineWidth = 0.91
-  c.strokeStyle = '#2f5e66'
-  c.stroke()
-  c.lineWidth = 0.56
-  c.strokeStyle = '#7fc3db'
-  c.stroke()
+  c.drawImage(hydro, 0, 0, width, height)
   c.fillStyle = '#09222f22'
   c.fillRect(0, 0, width, height)
   for (const f of powers) {
@@ -118,6 +110,10 @@ function chart(el: HTMLCanvasElement, w: World, selected: number) {
       }
     }
   }
+  c.globalAlpha = 0.54
+  c.drawImage(hydro, 0, 0, width, height)
+  c.globalAlpha = 1
+  const labels: { x: number; y: number; w: number }[] = []
   for (const f of powers) {
     const [x, y] = pixel(f)
     c.fillStyle = '#0b202b'
@@ -145,17 +141,19 @@ function chart(el: HTMLCanvasElement, w: World, selected: number) {
     c.textBaseline = 'middle'
     const label = f.name
     const l = c.measureText(label).width / 2 + 0.92
-    const sign = f.z < 0 ? -1 : 1
+    const sign = f.z < 66 ? -1 : 1
     const ly =
       [sign, -sign, 2 * sign, -2 * sign]
         .map((k) => y + k * 3.35)
         .find(
           (ty) =>
-            !w.v.some((p) => {
+            !labels.some((a) => Math.abs(a.x - x) < l + a.w && Math.abs(a.y - ty) < 2.8) &&
+            ![...w.v, ...powers].some((p) => {
               const [a, b] = pixel(p)
               return Math.abs(x - a) < l + 1.5 && Math.abs(ty - b) < 2.9
             }),
         ) ?? y + sign * 3.35
+    labels.push({ x, y: ly, w: l })
     c.fillStyle = '#091e28ee'
     c.fillRect(x - l, ly - 1.28, l * 2, 2.56)
     c.fillStyle = '#ffebbe'
@@ -203,9 +201,11 @@ export function StartingMap({
       ),
     [seed, JSON.stringify(points)],
   )
+  const terrainKey = mapSeed(w)
+  const hydro = useMemo(() => waterSheet(terrainKey, 0, 66, width * 33, height * 33, width * 7), [terrainKey])
   useEffect(() => {
-    if (canvas.current) chart(canvas.current, w, i)
-  }, [w, i, local])
+    if (canvas.current) chart(canvas.current, w, i, hydro)
+  }, [w, i, local, hydro])
   const f = Object.values(w.forts)
     .filter((t) => t.crown!.rank >= 4)
     .sort((a, b) => distance(a, p) - distance(b, p))[0]
@@ -321,18 +321,20 @@ export function StartingMap({
             : 'Select a site, then use Local for precise placement.'}
       </div>
       <div className="mapKey">
-        {Object.entries(biomes).map(([name, [Icon, , color]]) => (
-          <span key={name} style={{ borderColor: color }}>
-            <Icon />
-            {name === 'Floodplain' ? 'River' : name}
-          </span>
-        ))}
+        {Object.entries(biomes)
+          .filter(([name]) => name !== 'Floodplain')
+          .map(([name, [Icon, , color]]) => (
+            <span key={name} style={{ borderColor: color }}>
+              <Icon />
+              {name}
+            </span>
+          ))}
       </div>
       <div className="row equal bands">
-        {['Trade road', 'Frontier', 'Remote'].map((name, j) => (
+        {['Trade road', 'Frontier', 'Remote', 'Coast'].map((name, j) => (
           <button
             key={name}
-            aria-pressed={j === (onTradeRoad(p) ? 0 : isRemote(p) ? 2 : 1)}
+            aria-pressed={j === (onTradeRoad(p) ? 0 : bySea(w, p) ? 3 : isRemote(p) ? 2 : 1)}
             onClick={() => {
               choose(i, suggestion(w, i, j))
               hover(null)
@@ -346,6 +348,7 @@ export function StartingMap({
       <div className="locationReport">
         <strong>{names[i] || 'Village ' + (i + 1)}</strong> · {key(p)} · {area(w, p)} ·{' '}
         {biomes[area(w, p)][1]}
+        {bySea(w, p) ? ' · Coastal' : ''}
         <div>
           <Crown size={15} /> {f.name} · {Math.round(distance(p, f))} m · exports every{' '}
           {caravanPeriod(w, p, f)}s

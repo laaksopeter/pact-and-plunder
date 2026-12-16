@@ -1,3 +1,5 @@
+import { waterSheet } from './mapWater'
+import { useMemo } from 'react'
 import { administration } from './realms'
 import { Census } from './Politics'
 import { Anchor, Tent, Warehouse, Vault, Building2, Sailboat } from 'lucide-react'
@@ -127,7 +129,7 @@ const tools = [
   ['District', Building2, 'Paint mixed housing, markets and workshops along streets. Pay per square.'],
   ['Moat', Waves, 'Drag a defensive channel. Cross it with a drawbridge.'],
   ['Drawbridge', Construction, 'Replace one moat square. Select to raise or lower.'],
-  ['Canal', Sailboat, 'Drag a line or L from your riverbank to a harbor.'],
+  ['Canal', Sailboat, 'Drag a line or L from your riverbank or coast to a harbor.'],
   ['Harbor', Anchor, 'Place beside owned water or a canal. Select to launch a trader or patrol.'],
   [
     'Hamlet',
@@ -527,6 +529,11 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
     battle = w.sieges[t.id],
     f = t.fort && known(w, i, t.fort) ? t.fort : null
   const occupied = o !== undefined && !held
+  const seed = mapSeed(w)
+  const water = useMemo(
+    () => waterSheet(seed, s.atlas.x, s.atlas.z, 9 * SIZE, 9 * SIZE, 9 * 22).toDataURL(),
+    [seed, s.atlas.x, s.atlas.z],
+  )
   const plots = []
   for (let z = -4; z <= 4; z++)
     for (let x = -4; x <= 4; x++) {
@@ -562,7 +569,13 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
             update()
           }}
         >
-          {p.x === 0 && <span className="river" />}
+          <span
+            className="river"
+            style={{
+              backgroundImage: 'url(' + water + ')',
+              backgroundPosition: (x + 4) * 12.5 + '% ' + (z + 4) * 12.5 + '%',
+            }}
+          />
           {capital >= 0 ? (
             <Castle />
           ) : a.fort ? (

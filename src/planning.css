@@ -164,10 +164,19 @@
 }
 .river {
   position: absolute;
-  top: -2px;
-  bottom: -2px;
-  width: 22%;
-  background: #5da9bc;
+  inset: 0;
+  pointer-events: none;
+  background-size: 900% 900%;
+  opacity: 0.86;
+}
+.originMap .Sea,
+.originMap .River {
+  opacity: 0.95;
+  background: #235974;
+  color: #9ddae5;
+}
+.originMap .River {
+  background: #3996af;
 }
 .plus {
   font: 25px Alegreya;
@@ -431,7 +440,7 @@ progress {
   height: 15px;
 }
 .originMap .Floodplain {
-  background: #326c89;
+  background: #61885d;
   opacity: 1;
 }
 .originMap .Highlands {
@@ -483,7 +492,7 @@ progress {
 
 .mapKey {
   display: flex;
-  gap: 5px;
+  gap: 3px;
   justify-content: space-between;
   flex-wrap: wrap;
   font-size: 13px;

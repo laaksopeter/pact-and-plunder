@@ -4,6 +4,7 @@ import { courts, Powers, Lineage, Place, Subjects, courtView } from './Politics'
 import { sovereign } from './realms'
 import { Council, Intel, Infrastructure, Muster, StartingMap } from './Management'
 import { known, threshold } from './frontier'
+import { siteReason } from './origins'
 import { defaultSeat } from './world'
 import { createRoot } from 'react-dom/client'
 import { useState, useSyncExternalStore, useRef, useEffect, type ReactNode } from 'react'
@@ -221,11 +222,18 @@ function Card({ title, children, back = menu }: { title: string; children: React
     </section>
   )
 }
+function randomWorldSeed() {
+  return crypto.getRandomValues(new Uint32Array(1))[0].toString(36).toUpperCase().padStart(7, '0')
+}
 function Setup() {
   const [starts, setStarts] = useState(names.map((_, i) => defaultSeat(i)))
   const [count, set] = useState(1),
     [labels, change] = useState([...names]),
-    [seed, setSeed] = useState('Riverfall')
+    [seed, setName] = useState(randomWorldSeed)
+  function setSeed(name: string) {
+    setStarts(names.map((_, i) => defaultSeat(i)))
+    setName(name)
+  }
   return (
     <Card title="New Realm">
       <div className="seats">
@@ -239,13 +247,16 @@ function Setup() {
                 if (i > count) {
                   const next = starts.slice(0, count)
                   while (next.length < i) {
-                    const pick = [
-                      defaultSeat(next.length),
-                      ...Array.from({ length: 121 }, (_, n) => ({
-                        x: ((n % 11) - 5) * 33,
-                        z: (Math.floor(n / 11) - 3) * 33,
-                      })),
-                    ].find((p) => p.x && next.every((a) => distance(p, a) >= 99))!
+                    let pick = defaultSeat(next.length)
+                    if (next.some((a) => distance(pick, a) < 99)) {
+                      const preview = realm(seed.trim() || 'Riverfall', labels.slice(0, next.length), next)
+                      pick = Array.from({ length: 169 }, (_, n) => ({
+                        x: ((n % 13) - 6) * 33,
+                        z: (Math.floor(n / 13) - 4) * 33,
+                      }))
+                        .sort((a, b) => distance(a, pick) - distance(b, pick))
+                        .find((p) => !siteReason(preview, next.length, p))!
+                    }
                     next.push(pick)
                   }
                   setStarts(next)
@@ -277,11 +288,7 @@ function Setup() {
             maxLength={60}
             onChange={(e) => setSeed(e.target.value)}
           />
-          <button
-            title="Random seed"
-            className="icon"
-            onClick={() => setSeed(Math.random().toString(36).slice(2, 10))}
-          >
+          <button title="Random seed" className="icon" onClick={() => setSeed(randomWorldSeed())}>
             <Dices />
           </button>
         </div>

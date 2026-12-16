@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { waterSheet } from './mapWater'
+import { useMemo, useState } from 'react'
 import { Castle, Crown, X, Compass } from 'lucide-react'
 import { s, cmd, center, update } from './session'
 import { known } from './frontier'
 import { title, sovereign, administration, inReach, radiusOfProtection } from './realms'
-import { colors, decode, type Fort, stats, distance } from './world'
+import { mapSeed, colors, decode, type Fort, stats, distance } from './world'
 
 function plots(count: number) {
   return count + ' ' + (count === 1 ? 'plot' : 'plots')
@@ -129,7 +130,7 @@ export function Lineage({ f }: { f: Fort }) {
       <p>
         {c.years} years of rule · {plots(c.plots.length)} · {c.posts.length} satellite{' '}
         {c.posts.length === 1 ? 'settlement' : 'settlements'}
-        {c.port ? ' · River port' : ''}
+        {c.port ? ' · Port' : ''}
       </p>
       <button className="wide" onClick={() => courtView(f, false)}>
         <Castle />
@@ -162,6 +163,11 @@ export function Powers({ inspect }: { inspect: (f: Fort) => void }) {
     561,
     ...list.flatMap((t) => t.crown!.plots.map((id) => Math.abs(decode(id).z - 66) + 80)),
     ...Object.keys(w.land).map((id) => Math.abs(decode(id).z - 66) + 35),
+  )
+  const seed = mapSeed(w)
+  const water = useMemo(
+    () => waterSheet(seed, 0, 66, spanX * 2, spanZ * 2, Math.min(640, Math.round(spanX * 0.78))).toDataURL(),
+    [seed, spanX, spanZ],
   )
   const links = Object.entries(c?.links ?? {}).filter(([k]) => list.some((t) => t.id === k))
   return (
@@ -220,7 +226,16 @@ export function Powers({ inspect }: { inspect: (f: Fort) => void }) {
                 const a = decode(id)
                 return <rect key={id} x={a.x - 16.5} y={a.z - 16.5} width="33" height="33" fill={colors[n]} />
               })}
-              <path d={'M0 ' + (66 - spanZ) + 'V' + (66 + spanZ)} stroke="#69bdcf" strokeWidth="9" />
+              <image
+                x={-spanX}
+                y={66 - spanZ}
+                width={spanX * 2}
+                height={spanZ * 2}
+                href={water}
+                opacity={0.84}
+                pointerEvents="none"
+                preserveAspectRatio="none"
+              />
               {links.map(([id, tie]) => (
                 <line
                   key={id}

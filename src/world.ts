@@ -1,3 +1,6 @@
+import { rng, murmur } from './random.ts'
+export { rng, murmur } from './random.ts'
+import { geography, tidal, coastPoint, waterways } from './geography.ts'
 import { crowd, walkHero, spawnAt, sentries } from './crowd.ts'
 import { take, answerDemand, theftTick, type Demand, type Pursuit } from './theft.ts'
 import { districts } from './districts.ts'
@@ -118,6 +121,8 @@ export type Building = Point & {
   tier: number
 }
 export type Fort = Point & {
+  foundingCity?: boolean
+  terrainKey?: string
   breaches?: Record<string, number>
   crown?: Crown
   court: Court
@@ -193,6 +198,7 @@ export type World = {
   chronicle?: string[]
   land: Record<string, number>
   wide?: boolean
+  geography?: 1
   legacy?: boolean
   frame: number
   uid: number
@@ -215,34 +221,9 @@ export type World = {
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 export const snap = (n: number) => Math.round(n / 3) * 3
 export const chunk = (n: number) => Math.floor((n + 24) / 48)
-export function murmur(s: string) {
-  const bytes = new TextEncoder().encode(s)
-  let h = 0,
-    i = 0
-  while (i < bytes.length) {
-    const n = bytes.length - i
-    let k = bytes[i++] | (bytes[i++] << 8) | (bytes[i++] << 16) | (bytes[i++] << 24)
-    k = Math.imul(k, 0xcc9e2d51)
-    k = Math.imul((k << 15) | (k >>> 17), 0x1b873593)
-    h ^= k
-    if (n >= 4) h = (Math.imul((h << 13) | (h >>> 19), 5) + 0xe6546b64) | 0
-  }
-  h ^= bytes.length
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b)
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
-  return (h ^ (h >>> 16)) >>> 0
-}
-export function rng(seed: string, x: number, z: number) {
-  let a = murmur(JSON.stringify([seed, x, z]))
-  return () => {
-    let t = (a += 0x6d2b79f5)
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 const phase = new Map<string, number>()
 export function terrain(seed: string, x: number, z: number) {
+  if (tidal(seed)) return geography(seed).height(x, z)
   const wide = seed.startsWith('marches:')
   if (wide) seed = seed.slice(8)
   const ancient = seed.startsWith('age:')
@@ -281,7 +262,13 @@ export const decode = (k: string) => {
   return { x, z }
 }
 export const mapSeed = (w: World) =>
-  w.legacy ? 'legacy:' + w.seed : w.domains ? (w.wide ? 'marches:age:' : 'age:') + w.seed : w.seed
+  w.legacy
+    ? 'legacy:' + w.seed
+    : w.geography
+      ? waterways(w.seed)
+      : w.domains
+        ? (w.wide ? 'marches:age:' : 'age:') + w.seed
+        : w.seed
 export const level = (w: World, p: Point) => terrain(mapSeed(w), p.x, p.z)
 const adjacent = [
   [-1, 0],
@@ -289,17 +276,21 @@ const adjacent = [
   [0, -1],
   [0, 1],
 ]
-export function frontier(seed: string, i: number, j: number): Fort | null {
+export function frontier(seed: string, i: number, j: number, capital = false): Fort | null {
   const x = i * SIZE,
     z = j * SIZE
-  if (Math.abs(i) % 3 !== 2 || j % 3 !== 0 || (Math.abs(i) === 2 && (j === 0 || j === 3 || j === 6)))
+  if (
+    !capital &&
+    (Math.abs(i) % 3 !== 2 || j % 3 !== 0 || (Math.abs(i) === 2 && (j === 0 || j === 3 || j === 6)))
+  )
     return null
-  const original = seed.startsWith('marches:') ? seed.slice(8) : seed
+  const original = tidal(seed) ? 'age:' + seed.slice(6) : seed.startsWith('marches:') ? seed.slice(8) : seed
   const rand = rng(original, i, j),
     n = Math.floor(rand() * 3)
-  if (terrain(seed, x, z) < 0.7) return null
+  if (tidal(seed) ? !geography(seed).flat(x, z, 12) : terrain(seed, x, z) < 0.7) return null
   const max = [130, 215, 320][n] + Math.floor(rand() * 45)
   return {
+    ...(tidal(seed) ? { terrainKey: seed } : {}),
     court: council(original, { x, z }, max),
     id: 'c' + key({ x, z }),
     x,
@@ -433,6 +424,7 @@ export function realm(seed: string, labels: string[], starts: Point[] = []): Wor
   const w: World = {
     domains: {},
     wide: true,
+    geography: 1,
     land: {},
     sieges: {},
     frame: 0,
@@ -484,7 +476,8 @@ export function realm(seed: string, labels: string[], starts: Point[] = []): Wor
     for (const [i, v] of w.v.entries()) {
       if (!onTradeRoad(v)) continue
       // A public route to the river, with a bridge crossing the main channel.
-      for (let x = Math.min(v.x, -6); x <= Math.max(v.x, 6); x += 3) {
+      const center = snap(geography(mapSeed(w)).river(v.z))
+      for (let x = Math.min(v.x, center - 12); x <= Math.max(v.x, center + 12); x += 3) {
         const p = { x, z: v.z }
         if (used.has(key(p))) continue
         used.add(key(p))
@@ -628,7 +621,15 @@ function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i]) {
   }
   if (kind === 'Storm' || kind === 'Flood') {
     const flood = kind === 'Flood'
-    if (flood) x = 0
+    if (flood) {
+      if (w.geography) {
+        const shore = coastPoint(mapSeed(w), v, 54)
+        if (shore) {
+          x = shore.x
+          z = shore.z
+        } else x = snap(geography(mapSeed(w)).river(z))
+      } else x = 0
+    }
     let saved = 0,
       hit = 0
     for (const b of w.buildings) {
@@ -640,7 +641,9 @@ function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i]) {
         ['Road', 'Keep', 'Ditch', 'Shelter', 'Wall', 'Gate', 'Well'].includes(b.kind)
       )
         continue
-      if (flood ? (b.kind !== 'Farm' && Math.abs(b.x) > 12) || Math.abs(b.z - v.z) > 24 : distance(b, v) > 26)
+      if (
+        flood ? (b.kind !== 'Farm' && Math.abs(b.x - x) > 12) || Math.abs(b.z - z) > 24 : distance(b, v) > 26
+      )
         continue
       if (protectedBy(w, b, i, flood ? 'Ditch' : 'Shelter')) {
         saved++
@@ -771,7 +774,7 @@ export function act(w: World, i: number, c: Command) {
           ship.index = 0
           ship.back = false
         }
-        notify(w, b.north ? 'Fleet sailing north' : 'Fleet sailing south')
+        notify(w, b.north ? 'Fleet prefers north' : 'Fleet prefers south')
       }
       break
     case 'launch':
@@ -1278,7 +1281,7 @@ export function preview(
   const dx = b.x - a.x,
     dz = b.z - a.z
   const linear = ['Wall', 'Ditch', 'Moat', 'Canal'].includes(tool)
-  const turn = linear && (dx || dz) ? Math.abs(dz) > Math.abs(dx) : vertical
+  const turn = (linear || tool === 'Bridge') && (dx || dz) ? Math.abs(dz) > Math.abs(dx) : vertical
   const result = { cells, turn, gold: 0, wood: 0, reason: '' }
   if (
     (!Object.hasOwn(prices, tool) && tool !== 'Remove' && tool !== 'District') ||
