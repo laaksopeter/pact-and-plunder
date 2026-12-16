@@ -6,6 +6,7 @@ import {
   notify,
   prices,
   preview,
+  parcel,
   type Building,
   type Kind,
   type Point,
@@ -14,12 +15,60 @@ import {
 import { goods, value, type Good } from './economy.ts'
 
 export const layouts = {
+  Citadel: [],
+  Kingdom: [],
   Hamlet: ['House', 'Farm', 'House', 'Market', 'Farm', 'Workshop'],
   Garrison: ['Barracks', 'Farm', 'Watchtower', 'House', 'Storehouse', 'House'],
 }
-export type Site = Point & { turn?: boolean; kind?: Kind }
+export type Site = Point & { turn?: boolean; kind?: Kind; royal?: boolean }
 export function layout(name: keyof typeof layouts, p: Point, turn: boolean) {
   const cells: Site[] = []
+  if (name === 'Citadel' || name === 'Kingdom') {
+    const edge = name === 'Kingdom' ? 10 : 5
+    let gold = 0,
+      wood = 0
+    const shops = [
+      'House',
+      'Farm',
+      'Market',
+      'House',
+      'Workshop',
+      'House',
+      'Mill',
+      'House',
+      'Farm',
+      'Workshop',
+      'Market',
+      'Farm',
+    ] as const
+    for (let j = -edge; j <= edge; j++)
+      for (let i = -edge; i <= edge; i++) {
+        const x = Math.abs(i),
+          z = Math.abs(j),
+          d = Math.max(x, z)
+        let kind: keyof typeof prices
+        if (d === edge) kind = !x || !z ? 'Gate' : x === z || Math.min(x, z) === 5 ? 'Watchtower' : 'Wall'
+        else if (!d) kind = 'Outpost'
+        else if (!i || !j || x % 3 === 0 || z % 3 === 0) kind = 'Road'
+        else if (x === 1 && z === 1)
+          kind = j < 0 ? (i < 0 ? 'Barracks' : 'Treasury') : i < 0 ? 'Hall' : 'Storehouse'
+        else if (x === 4 && z === 4) kind = j > 0 ? 'Well' : 'Watchtower'
+        else if (x === 7 && z === 7) kind = i < 0 ? 'Outpost' : 'Hall'
+        else if (x === 5 && z === 5) kind = j < 0 ? 'Shelter' : 'Barracks'
+        else kind = shops[(x * 7 + z * 5 + (j < 0 ? 4 : 0) + (i < 0 ? 7 : 0)) % shops.length]
+        const cost = prices[kind]
+        gold += cost
+        wood += Math.ceil(cost / 4)
+        cells.push({
+          kind,
+          ...(!d ? { royal: true } : {}),
+          x: p.x + (turn ? j : i) * 3,
+          z: p.z + (turn ? -i : j) * 3,
+          turn: (x === edge) !== turn,
+        })
+      }
+    return { cells, turn, gold: Math.ceil(gold * 1.3), wood, reason: '' }
+  }
   let gold = 0,
     wood = 0
   for (let row = -1; row <= 1; row++) {
@@ -35,12 +84,25 @@ export function layout(name: keyof typeof layouts, p: Point, turn: boolean) {
   return { cells, turn, gold: Math.ceil(gold * 1.3), wood, reason: '' }
 }
 export function blueprint(w: World, i: number, name: keyof typeof layouts, p: Point, turn: boolean) {
-  const plan = layout(name, p, turn)
+  const large = name === 'Citadel' || name === 'Kingdom'
+  const plan = layout(name, large ? parcel(p) : p, turn)
+  if (large) {
+    const plots = new Set(plan.cells.map(lot))
+    if ([...plots].some((id) => w.land[id] !== i || id === lot(w.v[i]))) {
+      plan.reason =
+        name === 'Kingdom'
+          ? 'Own a 3 × 3 block outside your home plot'
+          : 'Choose a purchased or conquered plot'
+      return plan
+    }
+  }
   const v = w.v[i]
+  const occupied = new Map(w.buildings.map((b) => [key(b), b]))
   for (const t of plan.cells) {
     if (lot(t) === lot(v)) plan.reason = 'Place on purchased or conquered land'
-    else if (lot(t) !== lot(p)) plan.reason = 'Fit all nine squares inside one plot'
-    else plan.reason = preview(w, i, t.kind!, t).reason
+    else if (!large && lot(t) !== lot(p)) plan.reason = 'Fit all nine squares inside one plot'
+    else if (t.kind === 'Gate' && occupied.has(key(t))) plan.reason = 'Clear the planned entrance first'
+    else plan.reason = preview(w, i, t.kind!, t, t, !!t.turn, occupied).reason
     if (plan.reason) return plan
   }
   if (plan.gold > v.gold || plan.wood > v.wood) plan.reason = 'Insufficient gold or timber'
@@ -63,7 +125,10 @@ export function army(w: World, i: number) {
       tier = Math.max(tier, b.tier)
       cap += 6 * b.tier
     }
-  return { tier, cap }
+  const v = w.v[i]
+  const manpower =
+    v.residents === undefined ? cap : Math.max(4, Math.floor((v.residents + (v.settlers ?? 0)) / 5))
+  return { tier, cap: Math.min(manpower, cap), places: cap, manpower }
 }
 export const damageList = (w: World, i: number) =>
   w.buildings.filter((b) => b.owner === i && !b.planned && b.hp < 100).sort((a, b) => a.hp - b.hp)

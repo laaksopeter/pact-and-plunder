@@ -115,6 +115,7 @@ export const s = {
   screen: location.hash.slice(1).match(/^[A-Z]{4}$/) ? 'join' : 'menu',
   panel: '',
   saved: false,
+  speed: 1,
   muted: localStorage.mute === 'yes',
   music: localStorage.music !== 'off',
   w: realm('Valiant', ['Harborkeep']),
@@ -181,7 +182,9 @@ export function center(p: Point) {
   s.panel = ''
   update()
 }
+export const canAccelerate = () => !s.guest && !s.hero && !peers.length
 export function resetView() {
+  s.speed = 1
   s.hero = false
   s.yaw = 0.44
   s.zoom = 30
@@ -202,6 +205,7 @@ export function toggleHero() {
   if (s.hero) cmd('guard', { j: 0 })
   s.cursor = s.anchor = null
   s.hero = !s.hero
+  s.speed = 1
   s.tool = ''
   s.panel = ''
   s.selection = null
@@ -258,7 +262,7 @@ const baselines = new WeakMap<DataConnection, { buildings: string; forts: string
 function broadcast() {
   dirty = false
   if (!peers.length) return
-  const { buildings, forts, ...state } = s.w
+  const { buildings, forts, domains, ...state } = s.w
   const next = { buildings: JSON.stringify(buildings), forts: JSON.stringify(forts) }
   for (const c of peers)
     if (c.open && c.dataChannel.bufferedAmount < 200000) {
@@ -266,7 +270,7 @@ function broadcast() {
       const w = {
         ...state,
         ...(old?.buildings === next.buildings ? {} : { buildings }),
-        ...(old?.forts === next.forts ? {} : { forts }),
+        ...(old?.forts === next.forts ? {} : { forts, domains }),
       }
       c.send({ w, claims: s.claims, started: s.started })
       baselines.set(c, next)
@@ -409,6 +413,7 @@ function connect(hosting: boolean) {
 }
 export function host(w: World) {
   close()
+  s.speed = 1
   s.w = migrate(w)
   for (const v of s.w.v) v.hero.block = false
   s.claims[0] = 'host'
@@ -459,7 +464,9 @@ setInterval(() => {
   simulatedAt += count * 200
   const seq = s.w.seq,
     second = s.w.time
-  for (let n = 0; n < Math.min(count, 10); n++) step(s.w)
+  // Keep multiplayer and first-person physics on normal time.
+  if (peers.length || s.hero) s.speed = 1
+  for (let n = 0; n < Math.min(count, 10) * s.speed; n++) step(s.w)
   if (s.w.time !== second) {
     if (s.w.seq !== seq) sound(s.w.sound)
     if (s.w.events.some((e) => e.kind === 'Wildfire')) sound('fire')

@@ -12,6 +12,8 @@ Use a desktop browser with WebGL, a mouse and a keyboard. Choose **New Realm**, 
 | Orbit and zoom | Q and E, right drag, scroll wheel |
 | Change village | Tab cycles through unclaimed seats |
 | Open the land atlas | L or Land |
+| Inspect the political map | M or the crown button |
+| Adjust the clock | Click the speed button for 1×, 3× or 10× in solo Lord mode. Hero mode and live peers use normal speed |
 | Open the builder | B or Build |
 | Place a structure | Select a type and click the grid |
 | Lay roads or walls | Drag a line and release to commit. Drag a wall diagonally for an L with a corner tower |
@@ -29,6 +31,20 @@ Use a desktop browser with WebGL, a mouse and a keyboard. Choose **New Realm**, 
 | Pick up or deliver loot, fill a bucket, douse a fire, repair a bridge | E |
 | Cancel or open realm options | Esc |
 
+## Founding a settlement
+
+Choose **New Realm** to start in the established world. Older saves keep their original borders and population rules. Your new settlement has eight people, three soldiers, one plot, 460 gold and 200 timber. Houses provide beds. Families move in over time when there is room, food and at least 35 morale. Jobs for half the population and taxes of 10% or lower allow arrivals every 30 seconds. Otherwise arrivals take a minute. Larger settlements attract more people per wave. Nearby disasters can bring additional families.
+
+Click the population counter for beds, jobs and the next land requirement. Build a well and watchtower near the keep, add housing and connect a quarry early. The second plot requires 30 residents, 125 gold, 30 timber and two stone. Each additional purchase raises the population threshold by 45, timber by five and stone by two. Shortages freeze purchases. You can administer three plots to start. Each functioning hall adds ten places. Conquered plots count toward these limits.
+
+Open **M** to see the famous kingdoms and empires. Pick a crown or click a territory to see its capital, extent, satellite settlements and known diplomatic links. Use **View capital** to inspect the city from above. Return home with the crosshair button. Smaller courts become visible through exploration and scouting. Scouts also estimate population, garrison size and temperament. Check the age and rank of a report before you march.
+
+At founding, hamlets have 30–79 people, villages have 80–199, towns have 200–499, cities have 500–1,499 and kingdoms have 1,500–4,999. Empires start with at least 5,000 people, 80 plots and 600 troops. Their census includes the entire territory. Capital buildings, satellite settlements and guards represent that population. Combat brings reserves into battle in waves. The keep remains protected until defenders run out.
+
+Courts collect revenue, trade, recruit and expand. Every five game minutes some rulers attempt to purchase neighboring land. Every ten minutes rivalry can turn into war, allies can support an army and provinces can change hands. The chronicle lists recent developments. AI border wars are resolved by the simulation. Attacks on a player's village and player-led sieges play out on the ground.
+
+**Visit court** lets you swear fealty to an eligible kingdom or empire. A nearby power also offers protection after two minutes. Pay 20 gold on signing and 20 each minute for help against up to four raiders per attack. A missed payment or war with the patron ends protection. Leaving voluntarily costs ten trust.
+
 ## Building a city
 
 Default capitals start 132 metres apart. Custom sites must be at least 99 metres apart. Old saves retain their original terrain and starting locations. Each starting parcel has 11 × 11 squares. The land atlas shows your seat, neighboring borders, unclaimed territory and rivals. Select a plus to buy a parcel sharing an edge. With N plots, the next costs 100 + 25 × N + 12 × (N − 1)² gold. The first costs 125 gold, the fifth expansion costs 417 and the tenth costs 1,322.
@@ -36,6 +52,8 @@ Default capitals start 132 metres apart. Custom sites must be at least 99 metres
 Paint zones beside roads that lead to a keep, an outpost or an annexed fort. Green housing attracts residents, blue markets create trade and amber workshops produce timber. To found a remote settlement, start with an outpost and a road beside it. Connected zones develop one at a time. The town panel lists sites that need road access. A lower tax rate accelerates construction. Higher taxes increase revenue. Staff workshops with nearby housing, track jobs and aim for population milestones to earn building supplies. Traders add gold and builders mend damaged buildings in reach of their routes.
 
 Open **Build → Plans** for a mixed district. Drag over empty squares along roads to alternate housing, markets and workshops. The preview quotes the whole rectangle. A **Hamlet** or **Garrison** places nine completed sites in one click, including an outpost and two roads. Keep all nine squares in the same acquired plot, clear of any annexed fort. Rotate with R. The plans cost the normal timber plus a 30% gold premium. The hamlet has two farms, two houses, a workshop and a market. The garrison has a barracks, a tower, a storehouse, a farm and two houses.
+
+For a larger plan, choose a clear plot in Land, click **Develop plot**, then open **Plans** and zoom out. A **Citadel** fills one 11 × 11 acquired plot. A **Kingdom** fills 21 × 21 squares centered on the middle plot of a 3 × 3 block outside your home. It costs 13,745 gold and 2,733 timber. Press R to rotate and click to confirm. Red indicates a blocked placement. This builds a walled capital with a central outpost, halls, markets, homes, farms, storage, barracks and defenses. Residents still arrive over time. A settlement's rank depends on its population.
 
 **Repair all** in Build or Town spends five timber per damaged structure. If timber runs short it repairs the most damaged sites first. The button shows how many you can afford.
 
@@ -92,9 +110,9 @@ In Diplomacy both players must agree to a pact. Either ally can arrange a recurr
 
 ## Warfare
 
-Start with space for eight troops. In Defence build a barracks to add six places per tier. Select it to upgrade with gold and stone. The three tiers unlock pikemen, catapults and cannons in Militia. Existing armies survive loading a previous save. If over capacity, expand before recruiting. Your guards patrol until ordered to move. Archers fight at range. Wounded troops withdraw and heal near your keep. Walls and buildings intercept projectiles. Use gates for friendly traffic. Marching on a neutral court declares war. End an alliance by declaring hostility before attacking an allied court. Hold right click to guard in hero view and release to restore stamina. Put down buckets with E and deliver chests before attacking.
+You have eight base garrison places. Population also limits recruitment to one soldier per five people, with a minimum cap of four. In Defence build a barracks to add six places per tier. Select it to upgrade with gold and stone. The three tiers unlock pikemen, catapults and cannons in Militia. Existing armies survive loading a previous save. If over capacity, expand before recruiting. Your guards patrol until ordered to move. Archers fight at range. Wounded troops withdraw and heal near your keep. Walls and buildings intercept projectiles. Use gates for friendly traffic. Marching on a neutral court declares war. End an alliance by declaring hostility before attacking an allied court. Hold right click to guard in hero view and release to restore stamina. Put down buckets with E and deliver chests before attacking.
 
-Defeat a frontier garrison and choose its fate to unlock construction in that territory. Razing clears the entire site. Annexing preserves a tributary and grants a road connection at the fort. To invade another village, select the rival plot on the atlas, declare hostility and lay siege. Defeat soldiers on the plot, destroy the keep if present, and hold the center with troops for ten seconds. The conqueror takes the land and remaining buildings. A displaced ruler receives a fresh keep elsewhere. An accepted peace alliance ends the siege.
+Defeat a frontier garrison and choose its fate to unlock construction in that territory. Razing clears the entire site. Annexing preserves a tributary, transfers the court's remaining plots and grants a road connection at the fort. Razing releases its other plots. To invade another village, select the rival plot on the atlas, declare hostility and lay siege. Defeat soldiers on the plot, destroy the keep if present, and hold the center with troops for ten seconds. The conqueror takes the land and remaining buildings. A displaced ruler receives a fresh keep elsewhere. An accepted peace alliance ends the siege.
 
 Use Diplomacy to arrange aid or declare a feud. Heroes can travel to an allied village or annexed fort via its panel when empty-handed. Carry stolen gold home on foot or horseback. Siege damage, fires and depleted garrisons persist across saves.
 
@@ -114,6 +132,8 @@ Use Node 22.18+ and run `npm ci`, then `npm run dev`. To test the production bui
 npx playwright install chromium --only-shell
 node --experimental-strip-types simulation.mjs
 node expansion.mjs
+node kingdoms.mjs
+node founding.mjs
 npm test
 node --experimental-strip-types physics.mjs
 node online.mjs
@@ -123,6 +143,6 @@ node --experimental-strip-types campaign.mjs
 node multiplayer.mjs
 ```
 
-The opening balance check tests the first six minutes in 12 seeded four-village realms without player intervention. The accelerated campaign uses the host simulation and four scripted rulers for 3,600 seconds. It writes campaign-results.json and campaign-save.json. The multiplayer test opens the resulting mature save with four independent Chromium sessions in one room. It checks guest controls and synchronization and records browser-results.json. Both four-client scripts use the published game by default.
+The opening balance check tests the first six minutes in 12 seeded four-village realms without player intervention. The accelerated campaign uses the host simulation and four scripted rulers for 3,600 seconds. Set `SECONDS_TO_TEST=7200` for a two-hour run. It writes campaign-results.json and campaign-save.json. The multiplayer test opens the resulting mature save with four independent Chromium sessions in one room. It checks guest controls and synchronization and records browser-results.json. Both four-client scripts use the published game by default.
 
 The browser checks save screenshots and video to `recordings/`. The online test uses two independent browser contexts and public signaling. The live test uses four and defaults to the published game. Set `GAME_URL` to target another deployment. Pushes to main publish the Vite dist directory through GitHub Actions. The base path is /pact-and-plunder/.

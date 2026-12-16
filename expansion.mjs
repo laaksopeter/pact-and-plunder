@@ -77,6 +77,7 @@ function game(custom = false) {
 {
   const { w, v, call, build, at, wait } = game()
   assert(preview(w, 0, 'Hamlet', { x: -75, z: 9 }).reason)
+  v.residents = 30
   call('buy', { x: -99, z: 0 })
   const plan = preview(w, 0, 'Hamlet', { x: -99, z: 0 })
   assert(!plan.reason)
@@ -85,7 +86,8 @@ function game(custom = false) {
   build('Hamlet', -99, 0)
   assert.equal(v.gold, before - plan.gold)
   assert.equal(at(-99, 0).kind, 'Outpost')
-  assert.equal(stats(w, 0).pop, 16)
+  assert.equal(stats(w, 0).beds, 16)
+  assert.equal(stats(w, 0).pop, 30)
   assert(connected(w, 0).has('-96,0'))
   build('Garrison', -96, 0)
   assert.equal(v.gold, before - plan.gold)
@@ -100,6 +102,7 @@ function game(custom = false) {
   const { w, v, call, build, at, wait } = game(true)
   assert.equal(key(v), '-33,33')
   assert.equal(new Set(w.buildings.map(key)).size, w.buildings.length)
+  v.residents = 30
   call('buy', { x: 0, z: 33 })
   build('Canal', -6, 39, -12, 39)
   build('Harbor', -15, 39)
@@ -126,6 +129,8 @@ function game(custom = false) {
   const { w, v, call, build } = game()
   call('recruit', { value: 'Cannon' })
   assert.equal(w.units.length, 6)
+  assert.equal(army(w, 0).cap, 4)
+  v.residents = 130
   assert.equal(army(w, 0).cap, 8)
   build('Barracks', -75, 9)
   v.stock.stone = 18
@@ -156,7 +161,7 @@ function game(custom = false) {
 }
 {
   const { w, v, call, wait } = game()
-  assert(Object.values(w.forts).every((f) => !known(w, 0, f)))
+  assert(Object.values(w.forts).every((f) => known(w, 0, f) === f.crown.rank >= 4))
   call('scout')
   wait(18)
   assert.equal(Object.keys(v.reports).length, 2)
@@ -188,10 +193,11 @@ function game(custom = false) {
   }
   assert(cottages(f).length > n && f.max > max)
   const before = stats(w, 0).pop
+  const rep = v.reputation ?? 0
   collapse(w, f, true)
   assert(v.arrivals.length)
   call('asylum', { j: 1 })
-  assert(stats(w, 0).pop > before && v.reputation > 0)
+  assert(stats(w, 0).pop > before && v.reputation > rep)
   const other = game()
   v.reputation = 40
   other.v.reputation = -40

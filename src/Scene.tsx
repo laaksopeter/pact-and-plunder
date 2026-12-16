@@ -1,3 +1,5 @@
+import { radius as cityRadius } from './districts'
+import { decode } from './world'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { known } from './frontier'
 import { protection } from './economy'
@@ -532,7 +534,7 @@ function Walker() {
       {[
         ...s.w.buildings,
         ...Object.values(s.w.forts)
-          .filter((f) => known(s.w, s.seat, f) && distance(f, h) < 48)
+          .filter((f) => known(s.w, s.seat, f))
           .flatMap(cottages),
       ]
         .filter(
@@ -542,8 +544,9 @@ function Walker() {
         .map((b) => {
           const [x, z] = footprint(b),
             bridge = b.kind === 'Bridge' || (b.kind === 'Drawbridge' && b.open),
-            half =
-              b.kind === 'Keep'
+            half = b.royal
+              ? 3.54
+              : b.kind === 'Keep'
                 ? 2.45
                 : b.kind === 'Gate' || b.corner
                   ? 1.5
@@ -604,6 +607,26 @@ function direction() {
   const a = s.hero ? -s.yaw : s.yaw
   return [(x * Math.cos(a) + z * Math.sin(a)) / n, (z * Math.cos(a) - x * Math.sin(a)) / n]
 }
+function TownPlan({ cells, valid }: { cells: (Point & { kind?: string })[]; valid: boolean }) {
+  const group = useMemo(() => {
+    const b = new Batch()
+    for (const p of cells) {
+      const h = p.kind === 'Road' ? 0.14 : p.kind === 'Hall' ? 5 : p.kind === 'Watchtower' ? 4 : 1.3
+      b.add(
+        'box',
+        !valid ? '#ec5941' : p.kind === 'House' ? '#68d295' : p.kind === 'Road' ? '#ffe0a6' : '#59b5d9',
+        p.x,
+        level(s.w, p) + 0.13 + h / 2,
+        p.z,
+        2.68,
+        h,
+        2.68,
+      )
+    }
+    return b.group()
+  }, [cells, valid])
+  return <Object3 group={group} />
+}
 function Sites() {
   const w = s.w,
     p = s.cursor,
@@ -643,44 +666,48 @@ function Sites() {
           <meshBasicMaterial color="#92f8ff" transparent opacity={0.85} />
         </mesh>
       )}
-      {plan?.cells.map((t, j) => {
-        const ditch = tool === 'Ditch'
-        const wall = tool === 'Wall' || ditch || tool === 'Gate',
-          tall = !['Road', 'Bridge', 'Farm', 'Ditch', 'Remove', 'Canal', 'Moat'].includes(t.kind ?? tool)
-        const y = Math.max(0.08, level(w, t))
-        const tint =
-          plan?.reason || !t.kind
-            ? color
-            : t.kind === 'House'
-              ? '#65d484'
-              : t.kind === 'Market'
-                ? '#4aabdb'
-                : t.kind === 'Road'
-                  ? '#ebd29b'
-                  : '#f8b83d'
-        return (
-          <group key={j} position={[t.x, y + 0.15, t.z]}>
-            <mesh rotation-x={-Math.PI / 2}>
-              <planeGeometry args={[2.89, 2.89]} />
-              <meshBasicMaterial transparent opacity={0.58} color={tint} depthWrite={false} />
-            </mesh>
-            {(wall || tall) && (
-              <mesh position-y={ditch ? 0.12 : wall ? 1 : 0.7}>
-                <boxGeometry
-                  args={
-                    wall
-                      ? (t.turn ?? plan.turn)
-                        ? [0.5, ditch ? 0.22 : 2, 3]
-                        : [3, ditch ? 0.22 : 2, 0.5]
-                      : [2.3, tool === 'Watchtower' ? 3.8 : 2.3, 2]
-                  }
-                />
-                <meshBasicMaterial transparent depthWrite={false} color={color} opacity={0.48} />
+      {plan && plan.cells.length > 60 ? (
+        <TownPlan cells={plan.cells} valid={!plan.reason} />
+      ) : (
+        plan?.cells.map((t, j) => {
+          const ditch = tool === 'Ditch'
+          const wall = tool === 'Wall' || ditch || tool === 'Gate',
+            tall = !['Road', 'Bridge', 'Farm', 'Ditch', 'Remove', 'Canal', 'Moat'].includes(t.kind ?? tool)
+          const y = Math.max(0.08, level(w, t))
+          const tint =
+            plan?.reason || !t.kind
+              ? color
+              : t.kind === 'House'
+                ? '#65d484'
+                : t.kind === 'Market'
+                  ? '#4aabdb'
+                  : t.kind === 'Road'
+                    ? '#ebd29b'
+                    : '#f8b83d'
+          return (
+            <group key={j} position={[t.x, y + 0.15, t.z]}>
+              <mesh rotation-x={-Math.PI / 2}>
+                <planeGeometry args={[2.89, 2.89]} />
+                <meshBasicMaterial transparent opacity={0.58} color={tint} depthWrite={false} />
               </mesh>
-            )}
-          </group>
-        )
-      })}
+              {(wall || tall) && (
+                <mesh position-y={ditch ? 0.12 : wall ? 1 : 0.7}>
+                  <boxGeometry
+                    args={
+                      wall
+                        ? (t.turn ?? plan.turn)
+                          ? [0.5, ditch ? 0.22 : 2, 3]
+                          : [3, ditch ? 0.22 : 2, 0.5]
+                        : [2.3, tool === 'Watchtower' ? 3.8 : 2.3, 2]
+                    }
+                  />
+                  <meshBasicMaterial transparent depthWrite={false} color={color} opacity={0.48} />
+                </mesh>
+              )}
+            </group>
+          )
+        })
+      )}
     </>
   )
 }
@@ -697,17 +724,41 @@ function Play() {
   const glide = useRef({ vx: 0, vz: 0, zoom: s.zoom, yaw: s.yaw, y: 1, focus: s.focus })
   const [area, setArea] = useState([chunk(s.focus.x), chunk(s.focus.z)])
   const [cx, cz] = area
+  const site = s.anchor ?? s.cursor
+  const planCenter = site && ['Citadel', 'Kingdom'].includes(s.tool) ? lot(site) : ''
   const clearing = useMemo(() => {
     const all = [
       ...w.buildings.map((b) => [b.x, b.z, b.kind === 'Keep' ? 10 : 2.05]),
-      ...Object.values(w.forts).map((f) => [f.x, f.z, f.status === 'Active' ? 10 : 7]),
+      ...Object.values(w.forts)
+        .filter((f) => known(w, s.seat, f))
+        .flatMap((f) => [
+          [f.x, f.z, f.status === 'Active' ? cityRadius(f) + 2 : 7],
+          ...(f.crown?.posts ?? []).map((id) => {
+            const p = decode(id)
+            return [p.x, p.z, 10]
+          }),
+        ]),
     ]
+    if (planCenter) {
+      const plot = decode(planCenter)
+      all.push([plot.x, plot.z, s.tool === 'Kingdom' ? 32.25 : 17.25])
+    }
     return (i: number, j: number) =>
       all
         .filter(([x, z, r]) => Math.abs(x - 48 * i) < 24 + r && Math.abs(z - 48 * j) < 24 + r)
         .map((a) => a.join(','))
         .join(';')
-  }, [w.buildings.length, JSON.stringify(w.buildings.map((b) => [b.x, b.z])), Object.keys(w.forts).length])
+  }, [
+    planCenter,
+    planCenter ? s.tool : '',
+    w.buildings.length,
+    JSON.stringify(w.buildings.map((b) => [b.x, b.z])),
+    JSON.stringify(
+      Object.values(w.forts)
+        .filter((f) => known(w, s.seat, f))
+        .map((f) => [f.id, f.status, f.crown?.rank, f.crown?.posts]),
+    ),
+  ])
   const structure = useMemo(
     () => town(w, { x: cx * 48, z: cz * 48 }, s.seat),
     [
@@ -718,12 +769,31 @@ function Play() {
       JSON.stringify(
         w.buildings
           .filter((b) => Math.abs(b.x - cx * 48) < 111 && Math.abs(b.z - cz * 48) < 111)
-          .map((b) => [b.x, b.z, b.kind, !!b.hp, b.tier, b.owner, b.planned, b.turn, b.corner, b.open]),
+          .map((b) => [
+            b.x,
+            b.z,
+            b.kind,
+            !!b.hp,
+            b.tier,
+            b.owner,
+            b.royal,
+            b.planned,
+            b.turn,
+            b.corner,
+            b.open,
+          ]),
       ),
       JSON.stringify(
         Object.values(w.forts)
-          .filter((f) => known(w, s.seat, f) && distance(f, { x: cx * 48, z: cz * 48 }) <= 110)
-          .map((f) => [f.id, f.status, f.mustered, f.max, Math.floor(f.court.pop / 9)]),
+          .filter((f) => known(w, s.seat, f))
+          .map((f) => [
+            f.id,
+            f.status,
+            f.mustered,
+            f.crown?.rank,
+            f.crown?.plots,
+            Math.floor(f.court.pop / ((f.crown?.rank ?? 0) >= 2 ? 100 : 9)),
+          ]),
       ),
       w.rocks.length,
     ],
@@ -790,7 +860,7 @@ function Play() {
       } else if (!s.hero) {
         if (drag) {
           s.yaw -= (e.clientX - px) * 0.008
-          s.zoom = T.MathUtils.clamp(s.zoom + (e.clientY - py) * 0.06, 10, 76)
+          s.zoom = T.MathUtils.clamp(s.zoom + (e.clientY - py) * 0.06, 10, 100)
           px = e.clientX
           py = e.clientY
         }
@@ -850,7 +920,7 @@ function Play() {
       update()
     }
     function wheel(e: WheelEvent) {
-      if (!s.hero && !s.pause) s.zoom = T.MathUtils.clamp(s.zoom + e.deltaY * 0.025, 10, 76)
+      if (!s.hero && !s.pause) s.zoom = T.MathUtils.clamp(s.zoom + e.deltaY * 0.025, 10, 100)
     }
     canvas.onmouseleave = () => {
       if (s.cursor && !s.anchor) {
@@ -882,7 +952,7 @@ function Play() {
   return (
     <>
       <color attach="background" args={['#ccbaa0']} />
-      <fog attach="fog" args={['#c8b99f', 32, 100]} />
+      <fog attach="fog" args={['#c8b99f', s.hero ? 32 : 67, s.hero ? 100 : 157]} />
       <hemisphereLight args={['#fff4db', '#92919a', 1.76]} />
       <directionalLight
         position={[-10, 18, 6]}

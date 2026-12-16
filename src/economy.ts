@@ -53,6 +53,7 @@ export type Stores = ReturnType<typeof stores>
 export type Court = {
   base?: keyof typeof profiles
   grain?: number
+  capacity?: number
   lord: string
   nature: keyof typeof profiles
   pop: number
@@ -108,11 +109,13 @@ export function protectedBy(w: World, p: Point, owner: number, kind: string) {
 }
 const regions = new Map<string, string>()
 export function region(seed: string, p: Point) {
+  const original = seed
+  if (seed.startsWith('age:')) seed = seed.slice(4)
   const q = parcel(p),
-    id = seed + '|' + key(q)
+    id = original + '|' + key(q)
   if (!regions.has(id)) {
-    const h = terrain(seed, q.x, q.z)
-    const n = murmur(id) % 10
+    const h = terrain(original, q.x, q.z)
+    const n = murmur(seed + '|' + key(q)) % 10
     regions.set(
       id,
       h > 3
@@ -212,6 +215,8 @@ export function enemies(f: Fort, i: number) {
 }
 export function war(w: World, i: number, f: Fort, defensive = false) {
   if (enemies(f, i)) return
+  if (w.v[i].patron === f.id) delete w.v[i].patron
+  if (w.v[i].offer === f.id) delete w.v[i].offer
   if (!defensive) renown(w.v[i], f.court.ties[i] === 'Allied' ? -18 : -6)
   const c = f.court
   c.ties[i] = 'Hostile'
@@ -233,7 +238,7 @@ export function negotiate(w: World, i: number, f: Fort, j: number) {
     t = c.trust[i] ?? 0,
     need = threshold(v, c)
   let msg = ''
-  if (j === -1) return war(w, i, f, true)
+  if (j === -1) return war(w, i, f)
   if (j === -2) {
     if (v.gold < 40) return notify(w, 'Gifts cost 40 gold', '')
     v.gold -= 40
@@ -307,7 +312,7 @@ function shipment(w: World, i: number, good: Good, other?: Village, c?: Court) {
     if (c.wealth < price) return
     c.wealth -= price
     c.trust[i] = Math.min(100, (c.trust[i] ?? 0) + 5)
-    c.pop = Math.min(220, c.pop + 1)
+    c.pop = Math.min(c.capacity ?? Math.max(220, c.pop), c.pop + 1)
   }
   if (good === 'timber') v.wood -= n
   else s[good] -= n
@@ -388,11 +393,11 @@ export function councils(w: World) {
     const i = ix.i,
       v = w.v[i],
       trust = c.trust[i] ?? 0
-    if (c.ties[i] === 'Allied') continue
+    if (c.ties[i] === 'Allied' || v.patron === f.id) continue
     const threat = w.units.filter((u) => u.owner === i && distance(u, v) < 35).length
     const chance =
       (profiles[c.nature].aggression + Math.max(0, -(v.reputation ?? 0)) / 180) *
-      (c.pop / 110) *
+      Math.min(1.35, c.pop / 110) *
       Math.max(0.15, 1 - threat / 18) *
       Math.max(0, 1 - trust / 75) *
       (1 - (v.reputation ?? 0) / 85)

@@ -46,6 +46,9 @@ act(w, 0, { type: 'event', value: 'Wildfire' })
 for (let i = 0; i < 10; i++) tick(w)
 assert(!w.events.some((e) => e.kind === 'Wildfire'))
 assert.match(w.v[0].stock.alarm, /prevented wildfire/)
+// Stage a mature village for the river crossing.
+Object.assign(w.v[0], { residents: 75, gold: 1500, wood: 500 })
+w.v[0].stock.stone = 12
 act(w, 0, { type: 'buy', x: -33, z: 0 })
 act(w, 0, { type: 'buy', x: 0, z: 0 })
 act(w, 0, { type: 'build', value: 'Bridge', x: 0, z: 9 })
@@ -78,6 +81,8 @@ for (const v of city.v) {
 const site = { x: -99, z: 0 }
 assert.equal(survey(city, 0, site).linked, true)
 assert(preview(city, 0, 'House', site).reason)
+home.residents = 30
+home.gold = 1200
 const gold = home.gold
 act(city, 0, { type: 'buy', x: -132, z: 0 })
 assert.equal(home.gold, gold)
@@ -100,7 +105,8 @@ assert(connected(city, 0).has('-105,0'))
 act(city, 0, { type: 'tax', j: 8 })
 for (let i = 0; i < 10; i++) tick(city)
 assert.equal(stats(city, 0).waiting, 0)
-assert.equal(stats(city, 0).pop, 28)
+assert.equal(stats(city, 0).beds, 28)
+assert.equal(stats(city, 0).pop, 30)
 const low = income(city, 0)
 act(city, 0, { type: 'tax', j: 12 })
 assert(income(city, 0).gold > low.gold)
@@ -154,6 +160,7 @@ act(duel, 0, { type: 'attack', value: 'Sword', x: 1, z: 0 })
 assert.equal(duel.v[1].hero.hp, 23)
 console.log('PASS: projected bolts, cover, blocking, cooldowns, melee direction')
 const invasion = realm('Riverfall', ['Alpha', 'Beta'])
+invasion.v[0].residents = 40
 for (let n = 0; n < 6; n++) act(invasion, 0, { type: 'recruit' })
 act(invasion, 0, { type: 'siege', x: 66, z: 0 })
 assert(!invasion.sieges['66,0'])
@@ -281,6 +288,7 @@ const courts = Object.values(peace.forts)
 const envoy = (f, j) => act(peace, 0, { type: 'envoy', value: f.id, j })
 for (const nature of ['Hospitable', 'Warlike']) {
   const f = courts.find((t) => t.court.nature === nature)
+  f.court.ties[0] = 'Neutral'
   envoy(f, -2)
   envoy(f, -3)
   assert.equal(f.court.ties[0] === 'Allied', nature === 'Hospitable')

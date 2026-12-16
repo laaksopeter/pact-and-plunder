@@ -51,6 +51,30 @@ async function run(count) {
       await shot('seat-' + count)
       return
     }
+    await key('m')
+    await text('Crowns of the realm')
+    await p.getByLabel('Known crowns').selectOption({ label: 'Solenne Empire' })
+    await shot('crowns')
+    await click('View capital')
+    await click('Return home')
+    await click('Land')
+    await click('Buyable plot -99, 0')
+    assert(await p.getByRole('button', { name: /^Buy plot/ }).isDisabled())
+    await key('Escape')
+    // Use the game's save format to reach the expansion threshold without
+    // leaving the real-time browser running through a full generation.
+    await click('Realm Menu')
+    const opening = p.waitForEvent('download')
+    await click('Export Save')
+    const expanded = JSON.parse(await fs.readFile(await (await opening).path(), 'utf8'))
+    Object.assign(expanded.world.v[0], { residents: 40, gold: 3500, wood: 800 })
+    expanded.sha256 = createHash('sha256').update(JSON.stringify(expanded.world)).digest('hex')
+    await p.locator('input[type=file]').setInputFiles({
+      name: 'expansion.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(expanded)),
+    })
+    await click('Start Realm')
     await click('Frontier')
     await click(/^Send scout/)
     await key('Escape')
@@ -151,6 +175,9 @@ async function run(count) {
     await click('Export Save')
     const staged = JSON.parse(await fs.readFile(await (await stagedDownload).path(), 'utf8'))
     const army = staged.world
+    army.v[0].residents = 130
+    const targets = ['c-165,0', 'c-165,99'].map((id) => army.forts[id])
+    for (const target of targets) target.court.ties[0] = 'Neutral'
     army.v[0].gold += 6000
     army.v[0].wood += 100
     army.v[0].stock.stone += 18
@@ -167,13 +194,9 @@ async function run(count) {
     await click('Start Realm')
     for (const [idx, fate] of ['Annex', 'Raze'].entries()) {
       await click('Frontier')
-      await p
-        .locator('aside .slot')
-        .filter({ hasText: idx ? 'Elderford Hamlet' : 'Silverford Hold' })
-        .first()
-        .click()
+      await p.locator('aside .slot').filter({ hasText: targets[idx].name }).first().click()
       await click('March here')
-      await p.waitForTimeout(idx ? 32000 : 18000)
+      await p.waitForTimeout(idx ? 37000 : 18000)
       await shot('siege-' + idx)
       await p.getByRole('button', { name: /^Annex/ }).waitFor({ timeout: 50000 })
       await shot('victory-' + idx)

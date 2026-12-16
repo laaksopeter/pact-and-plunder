@@ -174,7 +174,7 @@ export function Intel({ f }: { f: Fort }) {
 export function Muster() {
   const i = s.seat,
     v = s.w.v[i],
-    { cap, tier } = army(s.w, i),
+    { cap, tier, places, manpower } = army(s.w, i),
     total = s.w.units.filter((u) => u.owner === i).length
   return (
     <>
@@ -198,8 +198,9 @@ export function Muster() {
         )
       })}
       <p>
-        Build barracks under Defence. Select one to upgrade it. Each tier adds six places. Siege units move
-        slowly and deal extra building damage.
+        Your population supports {manpower} troops. Barracks provide {places} places. Build barracks under
+        Defence. Select one to upgrade it. Each tier adds six places. Siege units move slowly and deal extra
+        building damage.
       </p>
     </>
   )

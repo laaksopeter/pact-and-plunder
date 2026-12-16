@@ -1,3 +1,5 @@
+import { administration } from './realms'
+import { Census } from './Politics'
 import { Anchor, Tent, Warehouse, Vault, Building2, Sailboat } from 'lucide-react'
 import { Repair } from './Management'
 import { known } from './frontier'
@@ -62,7 +64,7 @@ export function selectTool(name: string) {
   update()
 }
 export function rotate() {
-  if (['Wall', 'Gate', 'Ditch', 'Drawbridge', 'Hamlet', 'Garrison'].includes(s.tool)) {
+  if (['Wall', 'Gate', 'Ditch', 'Drawbridge', 'Hamlet', 'Garrison', 'Citadel', 'Kingdom'].includes(s.tool)) {
     s.vertical = !s.vertical
     if (s.anchor) s.anchor = null
     update()
@@ -112,6 +114,13 @@ const tools = [
   ['Mine', Pickaxe, 'Extract ore for smiths. Rich deposits in highlands and mountains.'],
   ['Smithy', Anvil, 'Converts 2 ore and 2 timber to 1 arms. Each saves 15 gold on a recruit.'],
   ['Weaver', Spool, 'Uses 1 surplus food per cycle to produce 1 cloth for export.'],
+  ['Hall', Landmark, 'A town hall administers ten more plots. Population and supplies still matter.'],
+  ['Citadel', Castle, 'A complete walled district. Click a clear acquired plot. Includes 30% premium.'],
+  [
+    'Kingdom',
+    Landmark,
+    'A walled capital with halls, markets, farms and barracks. Click the center of a clear 3 × 3 block of acquired plots.',
+  ],
   ['Barracks', Tent, 'Each tier adds 6 troops and unlocks a unit type. Select to upgrade.'],
   ['Storehouse', Warehouse, 'Holds supplies and adds room for 60 food. Protect it from raiders.'],
   ['Treasury', Vault, 'Moves gold out of your keep. Adds 6% building revenue once per village.'],
@@ -196,11 +205,22 @@ export function Builder() {
                     'District',
                     'Hamlet',
                     'Garrison',
+                    'Citadel',
+                    'Kingdom',
                   ].includes(k)
                 : category === 'Trades'
                   ? work.includes(k) || ['Workshop', 'Market', 'Canal', 'Harbor'].includes(k)
                   : category === 'Plans'
-                    ? ['House', 'Workshop', 'Market', 'District', 'Hamlet', 'Garrison'].includes(k)
+                    ? [
+                        'House',
+                        'Workshop',
+                        'Market',
+                        'District',
+                        'Hamlet',
+                        'Garrison',
+                        'Citadel',
+                        'Kingdom',
+                      ].includes(k)
                     : [
                         'Well',
                         'Watchtower',
@@ -304,7 +324,7 @@ export function Town() {
   return (
     <>
       <h3>
-        {v.name} · {milestones[rank - 1]?.name ?? 'Hamlet'}
+        {v.name} · {milestones[rank - 1]?.name ?? 'Settlement'}
       </h3>
       <p>
         {m.pop} residents · {m.jobs} jobs · {m.plots} plots
@@ -319,6 +339,7 @@ export function Town() {
       ) : (
         <p>Your capital can expand indefinitely.</p>
       )}
+      <Census />
       <Repair />
       <label>Stores · every 6 seconds</label>
       <div className="stocks">
@@ -450,7 +471,7 @@ export function ToolTray() {
         <ChevronLeft />
         {k}
       </button>
-      {['Wall', 'Gate', 'Ditch', 'Drawbridge', 'Hamlet', 'Garrison'].includes(k) && (
+      {['Wall', 'Gate', 'Ditch', 'Drawbridge', 'Hamlet', 'Garrison', 'Citadel', 'Kingdom'].includes(k) && (
         <button onClick={rotate} title="Rotate placement">
           <RotateCw />R · {(plan?.turn ?? s.vertical) ? 'N–S' : 'E–W'}
         </button>
@@ -495,6 +516,7 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
     t = survey(w, i, s.selectedLot),
     o = t.owner,
     held = o === i,
+    a = administration(w, i),
     battle = w.sieges[t.id],
     f = t.fort && known(w, i, t.fort) ? t.fort : null
   const occupied = o !== undefined && !held
@@ -512,7 +534,7 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
         owner !== undefined
           ? colors[owner]
           : a.fort
-            ? '#a34d38'
+            ? (a.fort.crown?.color ?? '#a34d38')
             : a.linked
               ? '#64764a'
               : y < 0.4
@@ -655,10 +677,23 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
               </>
             ) : t.linked ? (
               <>
-                <p>Expand your town by 11 × 11 squares. Purchases must share a border.</p>
+                <p>
+                  {w.domains
+                    ? (a.reason || 'Border ready') +
+                      ' · ' +
+                      a.need +
+                      ' residents, ' +
+                      a.timber +
+                      ' timber, ' +
+                      a.stone +
+                      ' stone. Capacity ' +
+                      a.limit +
+                      ' plots.'
+                    : 'Expand by 11 × 11 squares.'}
+                </p>
                 <button
                   className="primary wide"
-                  disabled={v.gold < t.price}
+                  disabled={v.gold < t.price || !!(w.domains && a.reason)}
                   onClick={() => cmd('buy', t.center)}
                 >
                   Buy plot · {t.price} gold

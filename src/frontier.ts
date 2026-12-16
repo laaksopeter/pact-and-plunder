@@ -1,3 +1,4 @@
+import { release } from './realms.ts'
 import { profiles, resources, gates, type Court } from './economy.ts'
 import {
   distance,
@@ -18,6 +19,7 @@ export type Refugees = { name: string; lord: string; people: number; until: numb
 export function known(w: World, i: number, f: Fort) {
   return (
     f.status !== 'Active' ||
+    (f.crown?.rank ?? 0) >= 4 ||
     !!w.v[i]?.reports?.[f.id] ||
     !!f.court.ties[i] ||
     !!f.court.trust[i] ||
@@ -56,7 +58,7 @@ function report(w: World, i: number, m: Mission) {
     const random = rng(w.seed + f.id, w.time, i)
     const margin = [0, 0.38, 0.16, 0][m.rank]
     const estimate = (n: number) => Math.round(n * (1 + (random() * 2 - 1) * margin))
-    const n = f.mustered ? w.units.filter((u) => u.post === f.id).length : defenders(f)
+    const n = f.mustered && !f.crown ? w.units.filter((u) => u.post === f.id).length : defenders(f)
     const alternatives = (Object.keys(profiles) as Court['nature'][]).filter((k) => k !== f.court.nature)
     reports[f.id] = {
       at: w.time,
@@ -101,7 +103,7 @@ export function collapse(w: World, f: Fort, alive: boolean) {
   const r = {
     name: f.name,
     lord: f.court.lord,
-    people: Math.max(3, Math.ceil(f.court.pop / 9)),
+    people: Math.max(3, Math.min(24, Math.ceil(f.court.pop / 9))),
     until: w.time + 120,
   }
   const host = w.v
@@ -123,6 +125,7 @@ export function frontierTick(w: World) {
     (f) =>
       f.status === 'Active' &&
       !f.mustered &&
+      (f.crown?.rank ?? 0) < 3 &&
       w.v.some((v) => distance(f, v) < 215) &&
       !f.court.ties.includes('Allied'),
   )
@@ -130,6 +133,7 @@ export function frontierTick(w: World) {
   if (!f || candidates.length <= 2) return
   f.court.grain = Math.max(0, (f.court.grain ?? 0) - 70)
   if (!f.court.grain) {
+    release(w, f)
     f.status = 'Ruins'
     f.hp = 0
     collapse(w, f, rng(w.seed, w.time, 13)() < 0.7)
@@ -144,7 +148,7 @@ export function develop(w: World, f: Fort) {
   const season = Math.floor(w.time / 180)
   const bad = rng(w.seed + 'harvest' + season, f.x, f.z)() < 0.32
   const supply = 7 + r.food + Math.floor(c.wealth / 140) - (bad ? 10 : 0)
-  c.grain = Math.max(0, Math.min(100, c.grain + supply - Math.ceil(c.pop / 15)))
+  c.grain = Math.max(0, Math.min(100, c.grain + supply - Math.ceil(Math.min(160, c.pop) / 15)))
   c.nature =
     c.grain < 20
       ? ['Guarded', 'Warlike'].includes(c.base)
@@ -153,13 +157,16 @@ export function develop(w: World, f: Fort) {
       : c.grain > 75 && c.base === 'Guarded'
         ? 'Mercantile'
         : c.base
-  c.wealth = Math.min(400, c.wealth + Math.ceil(c.pop / 5) + r.ore + r.wood)
+  c.wealth = Math.min(Math.max(400, c.pop * 3), c.wealth + Math.ceil(c.pop / 5) + r.ore + r.wood)
   if (w.time % 60 || f.mustered) return
-  const limit = 120 + Math.floor(rng(w.seed + 'capacity', f.x, f.z)() * 101)
+  const limit = f.crown?.capacity ?? 120 + Math.floor(rng(w.seed + 'capacity', f.x, f.z)() * 101)
   if (c.grain > 10 && c.wealth >= 15 && c.pop < limit) {
     c.wealth -= 15
-    c.pop = Math.min(limit, c.pop + 3 + r.food + Math.floor(r.wood / 2))
-    const gain = Math.max(0, Math.min(240 + Math.floor(limit * 1.5) - f.max, 6 + r.stone * 2))
+    c.pop = Math.min(limit, c.pop + Math.ceil(c.pop / 270) + r.food + Math.floor(r.wood / 2))
+    const gain = Math.max(
+      0,
+      Math.min((f.crown ? 120 + f.crown.army * 13 : 240 + Math.floor(limit * 1.5)) - f.max, 3 + r.stone * 2),
+    )
     f.max += gain
     f.hp = Math.min(f.max, f.hp + gain + 6)
   } else if (c.grain === 0) c.pop = Math.max(20, c.pop - 2)

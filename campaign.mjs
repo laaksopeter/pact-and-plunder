@@ -1,4 +1,6 @@
-import { realm, names, act, stats, step, distance, key, preview, lot } from './src/world.ts'
+import { realm, names, act, stats, step, distance, key, preview, lot, decode, survey } from './src/world.ts'
+import { known } from './src/frontier.ts'
+import { administration } from './src/realms.ts'
 import { goods, output } from './src/economy.ts'
 import { writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -34,6 +36,7 @@ function run(i, t) {
     .filter((f) => f.status === 'Active')
     .sort((a, b) => distance(v, a) - distance(v, b))
   if (t === 0) {
+    call('scout')
     call('relation', { j: partner, value: 'Allied' })
     build('Well', -3, 3)
     build('Watchtower', 3, -3)
@@ -49,6 +52,8 @@ function run(i, t) {
           [3, 6],
         ][n],
       )
+  }
+  if (t === 160) {
     build('Gate', -12, 0, -12, 0, 1)
     build('Wall', -12, -3, -12, -12)
     build('Wall', -12, -12, -6, -12)
@@ -56,12 +61,19 @@ function run(i, t) {
     build('Ditch', -6, -6)
     build('Shelter', -3, 6)
   }
-  if (t === 5) {
+  if (t === 300) {
+    build('Road', 6, 6, 6, 12)
+    build('House', 3, 9, 3, 12)
+    build('House', 9, 6)
+    build('House', -9, -6)
+    build('Hall', 12, 3)
+  }
+  if (t === 45) {
     call('convoy', { j: partner, value: i % 2 ? 'arms' : 'cloth' })
-    const f = nearest.find((f) => ['Hospitable', 'Mercantile'].includes(f.court.nature))
+    const f = nearest.find((f) => known(w, i, f) && f.crown.rank < 4)
     call('envoy', { value: f.id, j: 1 })
   }
-  if (t === 150) {
+  if (t === 200) {
     const f = nearest.find((f) => f.court.routes[i])
     if (f) call('envoy', { value: f.id, j: -3 })
   }
@@ -73,9 +85,11 @@ function run(i, t) {
     for (const value of ['Cannon', 'Catapult', 'Pikeman', 'Archer'])
       for (let n = 0; n < 5; n++) call('recruit', { value })
   }
-  if (t === 65) for (let j = 0; j < 7; j++) call('recruit', { value: j % 3 ? 'Guard' : 'Archer' })
-  if (t === 90 || t === 2720) {
-    const f = nearest.find((f) => !f.court.routes[i] && !attacks.has(f.id))
+  if (t === 360) for (let j = 0; j < 7; j++) call('recruit', { value: j % 3 ? 'Guard' : 'Archer' })
+  if (t === 380 || t === 2720) {
+    const f = nearest.find(
+      (f) => known(w, i, f) && f.crown.rank < 4 && !f.court.routes[i] && !attacks.has(f.id),
+    )
     if (f) {
       attacks.add(f.id)
       call('march', { x: f.x, z: f.z })
@@ -83,12 +97,33 @@ function run(i, t) {
   }
   for (const f of Object.values(w.forts))
     if (f.status === 'Defeated' && f.owner === i) call('fate', { value: f.id, j: 1 })
-  if (t === 205 || t === 2870) call('patrol')
-  if (t % 240 === 40 && t >= 280 && t <= 2440) {
-    const n = Math.floor(t / 240),
-      dx = d * (1 + ((n - 1) % 3)) * 33,
-      dz = Math.floor((n - 1) / 3) * (i < 2 ? -33 : 33)
-    if (Object.values(w.forts).some((f) => lot(f) === lot({ x: v.x + dx, z: v.z + dz }))) return
+  if (t === 490 || t === 2870) call('patrol')
+  if (t % 60 === 0 && !administration(w, i).reason && v.gold >= 1300 && v.wood >= 350) {
+    const options = Object.entries(w.land)
+      .filter(([, owner]) => owner === i)
+      .flatMap(([id]) =>
+        [
+          [33 * d, 0],
+          [0, i < 2 ? -33 : 33],
+          [0, i < 2 ? 33 : -33],
+          [-33 * d, 0],
+        ].map(([x, z]) => {
+          const origin = decode(id)
+          return { x: origin.x + x, z: origin.z + z }
+        }),
+      )
+      .filter(
+        (p) =>
+          p.x * d >= 99 &&
+          w.land[key(p)] === undefined &&
+          !survey(w, i, p).fort &&
+          !w.buildings.some((b) => lot(b) === key(p)),
+      )
+      .sort((a, b) => distance(v, a) - distance(v, b))
+    const chosen = options[0]
+    if (!chosen || v.gold < survey(w, i, chosen).price + 1100) return
+    const dx = chosen.x - v.x,
+      dz = chosen.z - v.z
     call('buy', { x: v.x + dx, z: v.z + dz })
     if (w.land[lot({ x: v.x + dx, z: v.z + dz })] !== i) return
     build('Outpost', dx - 12, dz)
@@ -142,6 +177,10 @@ for (let t = 0; t < time; t++) {
     const row = {
       seconds: w.time,
       buildings: w.buildings.length,
+      plots: w.v.map((_, i) => stats(w, i).plots),
+      empires: Object.values(w.forts)
+        .filter((f) => f.crown?.rank === 5)
+        .map((f) => [f.name, f.court.pop, f.crown.plots.length, f.crown.army]),
       residents: w.v.map((_, i) => stats(w, i).pop),
       actors: w.citizens.length + w.units.length,
       annexed: Object.values(w.forts).filter((f) => f.status === 'Annexed').length,
@@ -176,11 +215,13 @@ writeFileSync(
   }),
 )
 if (time >= 3600) {
-  const last = records.at(-1)
+  const last = records.find((r) => r.seconds === 3600)
   assert.equal(last.failures, 0)
-  assert(last.residents.every((n) => n >= 400))
+  assert(last.residents.every((n) => n >= 80 && n < 300))
+  assert(last.plots.every((n) => n >= 2 && n < 12))
   assert(last.ships.every((n) => n >= 50))
-  assert(last.annexed >= 4 && clashes > 0 && last.alliances >= 2)
+  assert(last.annexed >= 1 && last.clashes > 0 && last.alliances >= 2)
+  assert(last.empires.every(([, population, plots]) => population > 5000 && plots >= 80))
   assert(last.events.length >= 4 && last.infiltrations > 0)
   assert.equal(new Set(w.buildings.map(key)).size, w.buildings.length)
   console.log('PASS four-seat extended campaign')

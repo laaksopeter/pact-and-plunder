@@ -1,3 +1,5 @@
+import { courts, Powers, Lineage, Place, Subjects, courtView } from './Politics'
+import { sovereign } from './realms'
 import { Council, Intel, Infrastructure, Muster, StartingMap } from './Management'
 import { known, threshold } from './frontier'
 import { defaultSeat } from './world'
@@ -60,6 +62,7 @@ import {
   snapshot,
   update,
   toast,
+  canAccelerate,
   unlock,
   sound,
   host,
@@ -392,8 +395,14 @@ function Guide() {
     <div className="guide">
       <h3>Lord view</h3>
       <p>
-        WASD pans, Q / E or right drag orbits, and the wheel zooms. Click a plot to inspect it. Tab switches
-        open seats. Use the compass to return home.
+        M opens the political map. WASD pans, Q / E or right drag orbits, and the wheel zooms. Click a plot to
+        inspect it. Tab switches open seats. Use the crosshair to return home. In solo play, click the speed
+        button to advance time.
+      </p>
+      <p>
+        Choose a crown to see its territories and allies. Visit its court to negotiate protection for 20 gold
+        per minute. Send scouts to reveal local powers and estimate their armies. Attacking a stronghold means
+        defeating its reserves before the keep can fall.
       </p>
       <h3>Land and construction</h3>
       <p>
@@ -404,6 +413,11 @@ function Guide() {
         Prolonged closure hurts morale, income and alliances.
       </p>
       <h3>Growing a town</h3>
+      <p>
+        Houses add beds. Food, jobs and morale attract families. Your first new plot needs 30 residents, 30
+        timber, two stone and 125 gold. A hall lets you govern ten more plots. Build → Plans includes a
+        Citadel for a clear plot and a Kingdom for a clear 3 × 3 block outside your home.
+      </p>
       <p>
         Every two to five seconds a zoned site near a road connected to your keep, outpost or annexed fort
         develops. Click the population counter to change taxes and check demand. Citizens travel between
@@ -498,11 +512,13 @@ function Court({ f }: { f: Fort }) {
         {tie} · {c.trust[i] ?? 0} trust
       </p>
       <p>
-        {knownNature === 'Warlike'
-          ? 'Often raids weak neighbors.'
-          : knownNature === 'Guarded'
-            ? 'May raid undefended holdings.'
-            : 'Favors peaceful trade.'}{' '}
+        {!knownNature
+          ? 'Send a scout to learn this ruler’s temperament.'
+          : knownNature === 'Warlike'
+            ? 'Often raids weak neighbors.'
+            : knownNature === 'Guarded'
+              ? 'May raid undefended holdings.'
+              : 'Favors peaceful trade.'}{' '}
         {tie === 'Allied'
           ? 'Sends ' + p.offer + ' each minute and helps repel raids.'
           : tie === 'Hostile'
@@ -533,6 +549,7 @@ function Fate({ f }: { f: Fort }) {
   return (
     <>
       <h3>{f.name}</h3>
+      {f.status === 'Active' && <Lineage f={f} />}
       <p>
         {f.status} · {f.hp} / {f.max} strength
       </p>
@@ -542,6 +559,8 @@ function Fate({ f }: { f: Fort }) {
         <button
           className="primary wide"
           onClick={() => {
+            s.zoom = 30
+            s.yaw = 0.44
             center(f)
             panel('Build')
           }}
@@ -582,7 +601,8 @@ function Fate({ f }: { f: Fort }) {
       {f.status === 'Defeated' && f.owner === s.seat && (
         <>
           <p>
-            Victory! Both choices grant this plot. Annex for regular income or raze for loot and a clear site.
+            Annex the remaining territories for tribute, or raze the capital for loot and release its
+            provinces.
           </p>
           <button className="primary wide" onClick={() => cmd('fate', { value: f.id, j: 1 })}>
             Annex · +14 gold / +7 timber
@@ -597,15 +617,13 @@ function Fate({ f }: { f: Fort }) {
   )
 }
 function viewFort(f: Fort) {
-  center(f)
-  s.selection = { x: f.x, z: f.z }
-  update()
+  courtView(f)
 }
 function Inspector({ p }: { p: Point }) {
   const w = s.w,
     i = s.seat,
     b = w.buildings.find((b) => distance(p, b) < 0.1),
-    f = Object.values(w.forts).find((f) => known(w, i, f) && distance(f, p) < 5)
+    f = Object.values(w.forts).find((f) => known(w, i, f) && (distance(f, p) < 5 || sovereign(w, p) === f))
   if (f && (!b || f.status !== 'Ruins')) return <Fate f={f} />
   if (!b)
     return (
@@ -783,6 +801,7 @@ function Contents() {
           <p>
             Choose a court to trade, seek an alliance or march. Annex or raze after victory to claim land.
           </p>
+          <Subjects />
           <Council />
           {Object.values(w.forts)
             .filter((f) => known(w, i, f))
@@ -1027,13 +1046,37 @@ function HUD() {
         <div className="row">
           {!s.hero && (
             <>
-              <button className="icon" title="Return home" onClick={() => center(v)}>
+              <button
+                className="icon"
+                title="Return home"
+                onClick={() => {
+                  s.zoom = 30
+                  s.yaw = 0.44
+                  center(v)
+                }}
+              >
                 <LocateFixed />
               </button>
               <button className="icon" title="Field Guide" onClick={() => panel('Field Guide')}>
                 <BookOpen />
               </button>
             </>
+          )}
+          {!s.hero && w.domains && (
+            <button className="icon" title="Political map" onClick={courts}>
+              <Crown />
+            </button>
+          )}
+          {canAccelerate() && (
+            <button
+              title="Game speed"
+              onClick={() => {
+                s.speed = s.speed === 1 ? 3 : s.speed === 3 ? 10 : 1
+                update()
+              }}
+            >
+              {s.speed}×
+            </button>
           )}
           <Sound />
           <button className="icon" title="Realm Menu" onClick={pause}>
@@ -1045,6 +1088,9 @@ function HUD() {
         <div>
           Day {1 + Math.floor(w.time / 180)} · {w.news}
         </div>
+        {v.offer && w.forts[v.offer]?.status === 'Active' && !s.hero && (
+          <button onClick={() => panel('Frontier')}>Offer of protection</button>
+        )}
         {!!v.arrivals?.length && !s.hero && (
           <button onClick={() => panel('Frontier')}>Refugees request shelter</button>
         )}
@@ -1084,7 +1130,9 @@ function HUD() {
       ) : (
         <>
           {s.panel === 'Land' && <Atlas scout={viewFort} />}
-          {s.panel !== 'Land' && (s.panel || s.selection) && (
+          {s.panel === 'Powers' && <Powers inspect={viewFort} />}
+          <Place />
+          {s.panel !== 'Land' && s.panel !== 'Powers' && (s.panel || s.selection) && (
             <aside key={s.panel || JSON.stringify(s.selection)} className="frame">
               <button className="plain close" title="Close" onClick={() => panel('')}>
                 <X />
@@ -1128,6 +1176,7 @@ function App() {
         e.preventDefault()
         cycle()
       }
+      if (!s.hero && s.w.domains && e.code === 'KeyM') courts()
       if (!s.hero && e.code === 'KeyR') rotate()
       if (!s.hero && e.code === 'KeyB') panel('Build')
       if (!s.hero && e.code === 'KeyL') panel('Land')

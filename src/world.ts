@@ -1,3 +1,15 @@
+import { districts } from './districts.ts'
+import {
+  administration,
+  discovered,
+  found,
+  sovereign,
+  pledge,
+  release,
+  politics,
+  settlers,
+  type Crown,
+} from './realms.ts'
 import {
   army,
   blueprint,
@@ -51,6 +63,7 @@ export type Point = { x: number; z: number }
 export const names = ['Harborkeep', 'Ironvale', 'Greenford', 'Ashwick']
 export const colors = ['#338fa4', '#c44938', '#719840', '#8b66a7']
 export const prices = {
+  Hall: 185,
   Barracks: 125,
   Treasury: 100,
   Storehouse: 75,
@@ -84,6 +97,7 @@ export type Building = Point & {
   export?: Good
   north?: boolean
   scenery?: boolean
+  royal?: boolean
   corner?: boolean
   open?: boolean
   paved?: boolean
@@ -96,6 +110,7 @@ export type Building = Point & {
   tier: number
 }
 export type Fort = Point & {
+  crown?: Crown
   court: Court
   id: string
   name: string
@@ -128,6 +143,9 @@ export type Village = Point & {
   reports?: Record<string, Report>
   mission?: Mission
   arrivals?: Refugees[]
+  residents?: number
+  patron?: string
+  offer?: string
   settlers?: number
   stock: Stores
   name: string
@@ -157,6 +175,8 @@ export type Bolt = Point & {
   power: number
 }
 export type World = {
+  domains?: Record<string, string>
+  chronicle?: string[]
   land: Record<string, number>
   legacy?: boolean
   frame: number
@@ -208,14 +228,19 @@ export function rng(seed: string, x: number, z: number) {
 }
 const phase = new Map<string, number>()
 export function terrain(seed: string, x: number, z: number) {
+  const ancient = seed.startsWith('age:')
+  if (ancient) seed = seed.slice(4)
   const old = seed.startsWith('legacy:')
   if (old) seed = seed.slice(7)
   if (!phase.has(seed)) phase.set(seed, (murmur(seed) % 628) / 100)
   const a = phase.get(seed)!,
     d = Math.abs(x),
-    r = old ? Math.max(0, Math.abs(z - 18) - 30) : Math.max(0, Math.abs(z - 66) - 186)
+    r = old ? Math.max(0, Math.abs(z - 18) - 30) : Math.max(0, Math.abs(z - 66) - (ancient ? 505 : 186))
   const bank = Math.abs(x - Math.min(10, r * 0.12) * Math.sin(z * 0.04 + a)) - 4
-  const coast = Math.min(1, Math.max(0, (old ? Math.max(d, r) - 62 : Math.max(d - 190, r)) / 38))
+  const coast = Math.min(
+    1,
+    Math.max(0, (old ? Math.max(d, r) - 62 : Math.max(d - (ancient ? 525 : 190), r)) / 38),
+  )
   const h =
     Math.sin(x * 0.052 + a) * Math.cos(z * 0.075) +
     Math.sin(z * 0.029 + a) * 0.8 +
@@ -235,7 +260,7 @@ export const decode = (k: string) => {
   const [x, z] = k.split(',').map(Number)
   return { x, z }
 }
-export const mapSeed = (w: World) => (w.legacy ? 'legacy:' + w.seed : w.seed)
+export const mapSeed = (w: World) => (w.legacy ? 'legacy:' + w.seed : w.domains ? 'age:' + w.seed : w.seed)
 export const level = (w: World, p: Point) => terrain(mapSeed(w), p.x, p.z)
 const adjacent = [
   [-1, 0],
@@ -277,12 +302,13 @@ export function explore(w: World, p: Point, r = 4) {
       if (
         f &&
         !w.forts[f.id] &&
+        !sovereign(w, f) &&
         !w.v.some((v) => distance(v, f) < 65) &&
         !w.buildings.some((b) => b.public && distance(b, f) < 15) &&
         w.land[lot(f)] === undefined &&
         (!w.legacy || Object.values(w.forts).every((t) => distance(f, t) > 72))
       )
-        w.forts[f.id] = f
+        discovered(w, f)
     }
 }
 export function migrate(w: World) {
@@ -305,9 +331,15 @@ export function survey(w: World, i: number, p: Point) {
     id = key(center),
     owner = w.land[id]
   const fort =
+    sovereign(w, p) ??
     Object.values(w.forts).find((t) => lot(t) === id && ['Active', 'Defeated'].includes(t.status)) ??
     (owner === undefined &&
     !w.legacy &&
+    !w.forts['c' + id] &&
+    (!w.domains ||
+      (!w.v.some((v) => distance(v, center) < 90) &&
+        !w.buildings.some((b) => b.public && lot(b) === id) &&
+        level(w, center) > 0.8)) &&
     !w.v.some((v) => distance(v, center) < 65) &&
     !w.buildings.some((b) => b.public && distance(b, center) < 15)
       ? frontier(mapSeed(w), center.x / SIZE, center.z / SIZE)
@@ -352,25 +384,27 @@ export function served(p: Point, roads: Set<string>) {
   return false
 }
 export function stats(w: World, i: number) {
-  let pop = w.v[i].settlers ?? 0,
+  let beds = 0,
     jobs = 0,
     waiting = 0
   for (const b of w.buildings)
     if (b.owner === i) {
       if (b.planned) waiting++
       else if (b.hp) {
-        if (b.kind === 'House') pop += 4 * b.tier
+        if (b.kind === 'House') beds += 4 * b.tier
         if (work.includes(b.kind)) jobs += 2
         if (b.kind === 'Workshop' || b.kind === 'Market') jobs += 3 * b.tier
       }
     }
-  return { pop, jobs, waiting, plots: Object.values(w.land).filter((n) => n === i).length }
+  const pop = (w.v[i].residents ?? beds) + (w.v[i].settlers ?? 0)
+  return { pop, beds, jobs, waiting, plots: Object.values(w.land).filter((n) => n === i).length }
 }
 export function defaultSeat(i: number) {
   return { x: i % 2 ? 66 : -66, z: i >= 2 ? 132 : 0 }
 }
 export function realm(seed: string, labels: string[], starts: Point[] = []): World {
   const w: World = {
+    domains: {},
     land: {},
     sieges: {},
     frame: 0,
@@ -397,7 +431,8 @@ export function realm(seed: string, labels: string[], starts: Point[] = []): Wor
       z,
       name,
       stock: stores(),
-      gold: 800,
+      residents: 8,
+      gold: 460,
       wood: 200,
       hero: { x, z: z + 8, hp: 100, carry: '', mounted: false },
       relations: labels.map(() => 'Neutral'),
@@ -453,6 +488,7 @@ export function realm(seed: string, labels: string[], starts: Point[] = []): Wor
           w.buildings.push({ x, z, kind: 'Road', owner: x < 0 ? 0 : 1, hp: 100, tier: 1, public: true })
   }
   explore(w, { x: 0, z: 66 }, 13)
+  found(w)
   for (let i = 0; i < w.v.length; i++) populate(w, i)
   return w
 }
@@ -488,6 +524,7 @@ export function income(w: World, i: number) {
   // A staffed treasury collects a small share of previously lost taxes.
   if (w.buildings.some((b) => b.kind === 'Treasury' && b.owner === i && b.hp)) gold += Math.ceil(gold * 0.06)
   const { pop, jobs } = stats(w, i)
+  if (w.domains) gold = Math.min(gold, 6 + Math.floor(pop * 0.94))
   const tax = w.v[i].tax ?? 10
   const gate = gates(w, i),
     multiplier = fee(w.v[i]) * (1 - 0.38 * gate.fraction)
@@ -593,7 +630,7 @@ function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i]) {
           Math.trunc((v.reputation ?? 0) / 12),
       ),
     )
-    const aid = ally && !gates(w, i).locked ? Math.min(2, power - 1) : 0
+    const aid = Math.min(power - 1, (ally && !gates(w, i).locked ? 2 : 0) + (v.patron ? 4 : 0))
     const count = power - aid
     v.stock.raidAfter = w.time + 180 + (v.reputation ?? 0) * 1.5
     v.stock.alarm = 'Raid · ' + count + ' incoming' + (aid ? ' · allies stopped ' + aid : '')
@@ -621,6 +658,8 @@ function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i]) {
   )
 }
 function damageFort(w: World, f: Fort, i: number, n: number) {
+  // The keep is protected until the field garrison and reserves are broken.
+  if (f.crown && defenders(f) > 0) return
   f.hp = Math.max(0, f.hp - n)
   if (!f.hp) {
     f.owner = i
@@ -658,6 +697,9 @@ export function act(w: World, i: number, c: Command) {
   const b = w.buildings.find((b) => distance(b, p) < 0.1)
   const f = Object.hasOwn(w.forts, k) ? w.forts[k] : undefined
   switch (c.type) {
+    case 'pledge':
+      if (f && known(w, i, f)) pledge(w, i, f, j === 1)
+      break
     case 'scout':
       dispatch(w, i, f ?? p, f)
       break
@@ -723,6 +765,11 @@ export function act(w: World, i: number, c: Command) {
       break
     case 'move':
       if (distance(h, p) <= 5 && !sweep(w, h, p, 0.24)) {
+        const realm = sovereign(w, p)
+        if (realm && !known(w, i, realm)) {
+          realm.court.ties[i] = 'Neutral'
+          notify(w, 'You crossed into ' + realm.name)
+        }
         for (const t of nearbyForts(w, p))
           if (distance(t, p) < 16 && !known(w, i, t)) {
             t.court.ties[i] = 'Neutral'
@@ -741,6 +788,14 @@ export function act(w: World, i: number, c: Command) {
       if (t.fort && !known(w, i, t.fort)) return notify(w, 'Scouts needed · this border is occupied', '')
       if (t.fort || t.owner !== undefined) return notify(w, 'Occupied land must be conquered', '')
       if (!t.linked) return notify(w, 'Buy land sharing a border with your village', '')
+      if (w.domains) {
+        const a = administration(w, i)
+        if (a.reason) return notify(w, a.reason, '')
+        if (v.gold >= t.price) {
+          v.wood -= a.timber
+          v.stock.stone -= a.stone
+        }
+      }
       if (v.gold < t.price) return notify(w, 'More gold needed', '')
       v.gold -= t.price
       w.land[t.id] = i
@@ -790,7 +845,7 @@ export function act(w: World, i: number, c: Command) {
       }
       break
     case 'envoy':
-      if (f) negotiate(w, i, f, j)
+      if (f && (!w.domains || known(w, i, f))) negotiate(w, i, f, j)
       break
     case 'convoy':
       if (w.v[j] && i !== j && v.relations[j] === 'Allied' && (goods.includes(k as any) || !k)) {
@@ -844,12 +899,13 @@ export function act(w: World, i: number, c: Command) {
             tier: 1,
             owner: i,
             turn: pos.turn ?? plan.turn,
+            ...(pos.kind === 'Gate' ? { open: true } : {}),
             ...(['Gate', 'Drawbridge'].includes(k) ? { open: true, paved: b?.kind === 'Road' } : {}),
             planned: zones.includes(k) || k === 'District',
           })
       }
       tiles.delete(w)
-      if (['Remove', 'Gate', 'Wall'].includes(k)) joinWalls(w)
+      if (['Remove', 'Gate', 'Wall'].includes(k) || Object.hasOwn(layouts, k)) joinWalls(w)
       notify(
         w,
         k === 'Remove'
@@ -898,6 +954,7 @@ export function act(w: World, i: number, c: Command) {
     case 'march':
       {
         const dest = Object.values(w.forts).find((f) => f.status === 'Active' && distance(f, p) < 0.5)
+        if (dest && !known(w, i, dest)) return notify(w, 'Scout the court before marching', '')
         if (dest && !w.units.some((u) => u.owner === i))
           return notify(w, 'Recruit soldiers before marching', '')
         if (dest && !enemies(dest, i)) {
@@ -917,6 +974,12 @@ export function act(w: World, i: number, c: Command) {
     case 'fate':
       if (f?.owner === i && f.status === 'Defeated') {
         f.status = j === 1 ? 'Annexed' : 'Ruins'
+        // A surrendered realm becomes a tributary. Razing relinquishes its outlying land.
+        if (f.crown) {
+          if (j === 1) for (const id of f.crown.plots) w.land[id] = i
+          release(w, f)
+          tiles.delete(w)
+        }
         w.land[lot(f)] = i
         renown(v, j === 1 ? 3 : -14)
         if (j !== 1) {
@@ -1025,6 +1088,8 @@ export function step(w: World) {
   }
   councils(w)
   frontierTick(w)
+  politics(w, (f, alive) => collapse(w, f, alive))
+  for (const [i] of w.v.entries()) settlers(w, i)
   sail(w)
   w.events = w.events.filter((e) => e.kind !== 'Wildfire' || !protectedBy(w, e, e.owner, 'Well'))
   for (const e of [...w.events])
@@ -1095,14 +1160,23 @@ export function step(w: World) {
 }
 
 export const milestones = [
-  { pop: 20, name: 'Village', gold: 80 },
-  { pop: 50, name: 'Town', gold: 150 },
-  { pop: 120, name: 'Borough', gold: 300 },
-  { pop: 280, name: 'City', gold: 600 },
-  { pop: 600, name: 'Capital', gold: 1200 },
+  { pop: 30, name: 'Hamlet', gold: 80 },
+  { pop: 80, name: 'Village', gold: 150 },
+  { pop: 200, name: 'Town', gold: 300 },
+  { pop: 500, name: 'City', gold: 600 },
+  { pop: 1500, name: 'Kingdom', gold: 1200 },
+  { pop: 5000, name: 'Empire', gold: 3200 },
 ]
 export const zones = ['House', 'Market', 'Workshop']
-export function preview(w: World, i: number, tool: string, a: Point, b = a, vertical = false) {
+export function preview(
+  w: World,
+  i: number,
+  tool: string,
+  a: Point,
+  b = a,
+  vertical = false,
+  occupied?: Map<string, Building>,
+) {
   if (Object.hasOwn(layouts, tool)) return blueprint(w, i, tool as keyof typeof layouts, a, vertical)
   const cells: Site[] = [],
     v = w.v[i]
@@ -1129,7 +1203,7 @@ export function preview(w: World, i: number, tool: string, a: Point, b = a, vert
   const bend = linear && dx !== 0 && dz !== 0
   const width = bend || area || (line && across) ? Math.abs(dx) / 3 : 0,
     height = bend || area || (line && !across) ? Math.abs(dz) / 3 : 0
-  const existing = new Map(w.buildings.map((t) => [key(t), t]))
+  const existing = occupied ?? new Map(w.buildings.map((t) => [key(t), t]))
   for (let x = 0; x <= width; x++)
     for (let z = 0; z <= height; z++) {
       if (bend && (across ? z !== 0 && x !== width : x !== 0 && z !== height)) continue
@@ -1334,6 +1408,7 @@ export function courtStores(f: Fort): Building[] {
 }
 export function cottages(f: Fort): Building[] {
   if (f.status !== 'Active') return []
+  if (f.crown && f.crown.rank >= 2) return districts(f, courtStores(f))
   const offsets = [
     [-6, -6],
     [6, 6],
@@ -1445,6 +1520,10 @@ function harm(w: World, v: Village, n: number) {
   h.hp = Math.max(0, h.hp - n)
 }
 function hitUnit(w: World, u: Unit, n: number) {
+  if (u.hp > 0 && u.hp <= n && u.post) {
+    const c = w.forts[u.post]?.crown
+    if (c) c.losses++
+  }
   u.hp -= n
   u.hit = w.frame
 }
@@ -1694,6 +1773,7 @@ function civilianLife(w: World, grid: MapGrid, c: Citizen) {
   }
 }
 export function defenders(f: Fort) {
+  if (f.crown) return Math.max(0, f.crown.army - f.crown.losses)
   return Math.min(16, Math.ceil(f.max / 61) + Math.floor(f.court.pop / 55))
 }
 function reinforcements(w: World) {
@@ -1710,9 +1790,10 @@ function reinforcements(w: World) {
       continue
     }
     f.quiet = 0
-    if (f.mustered || w.units.some((u) => u.post === f.id)) continue
+    const deployed = w.units.filter((u) => u.post === f.id && u.hp > 0).length
+    if (f.mustered && (!f.crown || w.time % 6 || deployed >= 8)) continue
     f.mustered = true
-    for (let n = 0; n < defenders(f); n++) {
+    for (let n = deployed; n < Math.min(18, defenders(f)); n++) {
       const x = f.x + Math.cos(n * 2) * 5,
         z = f.z + Math.sin(n * 2) * 5
       w.units.push({
@@ -1720,7 +1801,7 @@ function reinforcements(w: World) {
         post: f.id,
         role: 'Sentry',
         owner: -1,
-        hp: 65 + Math.floor(f.max / 12),
+        hp: 65 + Math.min(75, Math.floor(f.max / 12)),
         enemy: -1,
         x,
         z,
@@ -1760,7 +1841,9 @@ function motion(w: World, second: boolean) {
     const enemy = foes.sort((a, b) => distance(a, u) - distance(b, u))[0]
     const victim = w.v.find((v, j) => fights(j) && distance(u, v.hero) < 7)
     const strong = friendly
-      ? active.find((f) => enemies(f, i) && distance(f, u) < (arch ? spec.range : 6.3))
+      ? active.find(
+          (f) => (!f.crown || !defenders(f)) && enemies(f, i) && distance(f, u) < (arch ? spec.range : 6.3),
+        )
       : undefined
     const home = base ? { x: base.x, z: base.z + 4 } : u.target
     if (friendly && distance(u, home) < 8 && second) u.hp = Math.min(spec.hp, u.hp + 6)
@@ -1906,7 +1989,7 @@ function motion(w: World, second: boolean) {
         const near = w.units
           .filter((u) => enemies(f, u.owner) && distance(u, f) < 19)
           .sort((a, b) => distance(f, a) - distance(f, b))[0]
-        if (near) hitUnit(w, near, 13 + Math.floor(f.max / 65))
+        if (near) hitUnit(w, near, 13 + Math.min(25, Math.floor(f.max / 65)))
         else for (const [j, v] of w.v.entries()) if (enemies(f, j) && distance(v.hero, f) < 25) harm(w, v, 13)
       }
   }
