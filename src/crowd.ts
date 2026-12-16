@@ -1,9 +1,9 @@
 import type { Citizen, Fort, Point, Unit, World } from './world.ts'
 
-type Body = Point & { role?: string; mounted?: boolean; id?: number }
+type Body = Point & { radius?: number; role?: string; mounted?: boolean; id?: number }
 type Space = (a: Point, b: Point, r: number) => boolean
 const radius = (a: Body) =>
-  a.mounted ? 0.75 : a.role === 'Catapult' || a.role === 'Cannon' ? 0.87 : a.role ? 0.43 : 0.38
+  a.radius ?? (a.mounted ? 0.75 : a.role === 'Catapult' || a.role === 'Cannon' ? 0.87 : a.role ? 0.43 : 0.38)
 const cell = (x: number, z: number) => x * 65536 + z
 
 // Regiment displays at rest have the same positions in the simulation and renderer.
@@ -82,10 +82,13 @@ export function spawnAt(w: World, center: Point, role: string | undefined, free:
 // Capture one simulation step, then resolve the intended movements in a spatial grid.
 // A contact with a stationary fighter still counts, even if that fighter skipped movement.
 export function crowd(w: World, extras: Point[], free: Space) {
-  const moving: (Citizen | Unit)[] = [...w.citizens, ...w.units]
-  const fixed: Body[] = [...w.v.map((v) => v.hero), ...extras]
+  const goals: (Citizen | Unit)[] = [...w.citizens, ...w.units]
+  // Keep a packed set of temporary bodies. The world only needs a single write
+  // per actor even when several passes are needed to untangle a crowd.
+  const copy = (t: Body) => ({ x: t.x, z: t.z, radius: radius(t), id: t.id })
+  const moving = goals.map(copy)
+  const fixed: Body[] = [...w.v.map((v) => v.hero), ...extras].map(copy)
   const bodies: Body[] = [...fixed, ...moving]
-  const before = moving.map((t) => ({ x: t.x, z: t.z }))
   const bins = new Map<number, Body[]>()
   const near: Body[] = []
   function insert(t: Body) {
@@ -105,15 +108,16 @@ export function crowd(w: World, extras: Point[], free: Space) {
       }
   }
   return () => {
-    const goals = moving.map((t) => ({ x: t.x, z: t.z }))
-    moving.forEach((t, i) => Object.assign(t, before[i]))
     for (const t of bodies) insert(t)
     for (let i = 0; i < moving.length; i++) {
       const t = moving[i]
       if (goals[i].x === t.x && goals[i].z === t.z) continue
       neighbors(t)
       if (near.length) slide(t, goals[i], near, free, true)
-      else Object.assign(t, goals[i])
+      else {
+        t.x = goals[i].x
+        t.z = goals[i].z
+      }
     }
     // Resolve residual compression in queues without moving anyone through a building.
     for (let pass = 0; pass < 4; pass++) {
@@ -147,6 +151,10 @@ export function crowd(w: World, extras: Point[], free: Space) {
         insert(t)
       }
       if (!changed) break
+    }
+    for (let i = 0; i < moving.length; i++) {
+      goals[i].x = moving[i].x
+      goals[i].z = moving[i].z
     }
   }
 }

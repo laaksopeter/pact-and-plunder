@@ -82,7 +82,7 @@ const shapes = {
 type Shape = keyof typeof shapes
 const temp = new T.Object3D()
 export class Batch {
-  data = new Map<Shape, [T.Matrix4, T.Color][]>()
+  data = new Map<Shape, [T.Matrix4, T.Color, number][]>()
   add(
     key: Shape,
     color: string,
@@ -101,7 +101,11 @@ export class Batch {
     temp.rotation.set(rx, ry, rz)
     temp.scale.set(w, h, d)
     temp.updateMatrix()
-    this.data.get(key)!.push([temp.matrix.clone(), new T.Color(color)])
+    // Lay out a district's silhouettes first, then trim and fine details.
+    // Distance changes now only change a draw count, never rebuild geometry.
+    const span = Math.max(w, h, d)
+    const size = span < 0.65 ? 2 : span < 1.22 || key === 'shadow' || key === 'wheel' ? 1 : 0
+    this.data.get(key)!.push([temp.matrix.clone(), new T.Color(color), size])
   }
   group(sector = 0) {
     const group = new T.Group()
@@ -120,11 +124,19 @@ export class Batch {
         }
       for (const items of bins.values()) {
         const mesh = new T.InstancedMesh(shapes[key], material(key), items.length)
+        if (sector) {
+          items.sort((a, b) => a[2] - b[2])
+          const first = (n: number) => {
+            const i = items.findIndex((item) => item[2] >= n)
+            return i < 0 ? items.length : i
+          }
+          mesh.userData.ranges = [items.length, first(2), first(1)]
+        }
         items.forEach(([m, c], i) => {
           mesh.setMatrixAt(i, m)
           mesh.setColorAt(i, c)
         })
-        mesh.castShadow = key !== 'shadow' && key !== 'lit' && key !== 'water'
+        mesh.castShadow = !!sector && key !== 'shadow' && key !== 'lit' && key !== 'water'
         mesh.receiveShadow = key !== 'shadow' && key !== 'lit'
         group.add(mesh)
       }

@@ -32,8 +32,7 @@ export async function historyList(): Promise<Checkpoint[]> {
     op.onerror = () => reject(op.error)
   })
 }
-export async function checkpoint(w: World, seat: number) {
-  const snapshot = structuredClone(w)
+export async function writeCheckpoint(snapshot: World, seat: number) {
   const d = await database()
   const tx = d.transaction('realms', 'readwrite')
   const store = tx.objectStore('realms')

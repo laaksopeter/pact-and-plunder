@@ -1,3 +1,4 @@
+import { Formation, cell } from './spatial.ts'
 import { commission, shipOrder, sail, type Ship } from './fleet.ts'
 import { type Warning, approach, bearing, recordRaid, respond } from './raids.ts'
 import { tower, masonry, directions, connectRamparts } from './ramparts.ts'
@@ -788,7 +789,8 @@ export function act(w: World, i: number, c: Command) {
     j = c.j ?? -1,
     k = c.value ?? ''
   if (![p.x, p.z, c.endX ?? 0, c.endZ ?? 0].every((n) => Number.isFinite(n) && Math.abs(n) < 1e10)) return
-  const b = w.buildings.find((b) => distance(b, p) < 0.1)
+  const b =
+    c.type === 'move' ? undefined : w.buildings.find((b) => Math.abs(b.x - p.x) < 0.1 && distance(b, p) < 0.1)
   const f = Object.hasOwn(w.forts, k) ? w.forts[k] : undefined
   switch (c.type) {
     case 'pledge':
@@ -1628,16 +1630,26 @@ export function cottages(f: Fort): Building[] {
     )
     .concat(courtStores(f))
 }
-const tiles = new WeakMap<World, { list: Building[]; count: number; map: MapGrid; epoch: number }>()
+const tiles = new WeakMap<
+  World,
+  { list: Building[]; courts: World['forts']; count: number; map: MapGrid; epoch: number }
+>()
 function index(w: World) {
   let t = tiles.get(w)
-  if (!t || t.count !== w.buildings.length || t.list !== w.buildings || t.epoch !== Math.floor(w.time / 30)) {
+  if (
+    !t ||
+    t.courts !== w.forts ||
+    t.count !== w.buildings.length ||
+    t.list !== w.buildings ||
+    t.epoch !== Math.floor(w.time / 30)
+  ) {
     const sites = Object.values(w.forts).flatMap(cottages)
     t = {
       list: w.buildings,
+      courts: w.forts,
       count: w.buildings.length,
       epoch: Math.floor(w.time / 30),
-      map: new Map([...sites, ...w.buildings].map((b) => [key(b), b])),
+      map: new Map([...sites, ...w.buildings].map((b) => [cell(b.x, b.z), b])),
     }
     tiles.set(w, t)
   }
@@ -1657,7 +1669,7 @@ function obstacle(w: World, p: Point, r: number, from?: Point, a?: Point, b?: Po
   const g = index(w)
   for (let x = Math.ceil((p.x - 2.5) / 3) * 3; x <= p.x + 2.5; x += 3)
     for (let z = Math.ceil((p.z - 2.5) / 3) * 3; z <= p.z + 2.5; z += 3) {
-      const t = g.get(x + ',' + z)
+      const t = g.get(cell(x, z))
       if (
         t &&
         !(r === 0.06 && ['Moat', 'Canal'].includes(t.kind)) &&
@@ -1678,7 +1690,7 @@ function sweep(w: World, a: Point, b: Point, r: number) {
   }
 }
 export function surface(w: World, p: Point) {
-  const under = index(w).get(snap(p.x) + ',' + snap(p.z))
+  const under = index(w).get(cell(snap(p.x), snap(p.z)))
   if (under?.kind === 'Drawbridge' && under.open && under.hp) return level(w, p) + 0.16
   if (under?.kind === 'Bridge' && under.hp) return 1.12
   if (w.events.some((e) => e.kind === 'Flood' && Math.abs(p.x - e.x) < 11.5 && Math.abs(p.z - e.z) < 24))
@@ -1788,7 +1800,8 @@ function heroStrike(w: World, i: number, dir: Point, ranged: boolean) {
   notify(w, targets.length ? 'Strike landed' : 'Sword swing', 'clash')
   targets.sort((a, b) => a.d - b.d)[0]?.hit()
 }
-function projectiles(w: World) {
+function projectiles(w: World, formation: Formation) {
+  const forts = Object.values(w.forts)
   w.bolts = w.bolts.filter((b) => {
     const i = b.owner
     for (let n = 0; n < 9; n++) {
@@ -1806,7 +1819,7 @@ function projectiles(w: World) {
         }
         return false
       }
-      const u = w.units.find((u) => u.hp > 0 && isFoe(w, i, u) && distance(b, u) < 0.68)
+      const u = formation.find(b, 0.68, (u) => u.hp > 0 && isFoe(w, i, u), true)
       if (u) {
         hitUnit(w, u, b.power)
         return false
@@ -1816,7 +1829,9 @@ function projectiles(w: World) {
         harm(w, v, b.power)
         return false
       }
-      const fort = Object.values(w.forts).find((f) => f.status === 'Active' && distance(b, f) < 3.8)
+      const fort = forts.find(
+        (f) => Math.abs(f.x - b.x) < 3.8 && f.status === 'Active' && distance(b, f) < 3.8,
+      )
       if (fort) {
         if (enemies(fort, i)) damageFort(w, fort, i, Math.ceil(b.power * (b.siege ? 1.65 : 0.46)))
         return false
@@ -1827,29 +1842,30 @@ function projectiles(w: World) {
   })
 }
 type Waypoint = Point & { g: number; score: number; parent?: Waypoint }
-type MapGrid = Map<string, Building>
+type MapGrid = Map<number | string, Building>
 const routes = new WeakMap<World, number>()
 function invalidateRoutes(w: World) {
   routes.set(w, (routes.get(w) ?? 0) + 1)
 }
 const paths = new WeakMap<Point, { end: string; until: number; path: Point[] }>()
 // A bounded A* search prefers paved routes, with costly swimming or breaching as a last resort.
-function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number) {
+function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number, budget?: { left: number }) {
   const start = { x: snap(from.x), z: snap(from.z), g: 0, score: 0 },
     goal = { x: snap(dest.x), z: snap(dest.z) }
   const open: Waypoint[] = [start],
-    best = new Map([[key(start), 0]])
+    best = new Map([[cell(start.x, start.z), 0]])
   let near: Waypoint = start
   for (let rounds = 0; rounds < 700 && open.length; rounds++) {
+    if (budget) budget.left--
     let j = 0
     for (let i = 1; i < open.length; i++) if (open[i].score < open[j].score) j = i
     const current = open.splice(j, 1)[0]
-    if (current.g > best.get(key(current))!) continue
+    if (current.g > best.get(cell(current.x, current.z))!) continue
     if (distance(current, goal) < distance(near, goal)) near = current
     if (distance(current, goal) < 0.5) break
     for (const [x, z] of adjacent) {
       const p = { x: current.x + x * 3, z: current.z + z * 3 },
-        id = key(p),
+        id = cell(p.x, p.z),
         b = grid.get(id)
       // The centre of an unrelated keep is solid even when its street grid is empty.
       if (
@@ -1863,7 +1879,8 @@ function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number)
         )
       )
         continue
-      const slope = Math.abs(level(w, p) - level(w, current))
+      const height = level(w, p)
+      const slope = Math.abs(height - level(w, current))
       const block = b && solid(b)
       if (
         block &&
@@ -1882,7 +1899,7 @@ function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number)
           ? 18 // March around cities on the way to a distant objective.
           : b?.hp && ['Road', 'Bridge', 'Drawbridge', 'Gate'].includes(b.kind)
             ? 0.72
-            : level(w, p) < 0.1
+            : height < 0.1
               ? 6
               : 1 + Math.max(0, slope - 0.5)
       const g = current.g + (distance(p, goal) < 1 ? 1 : cost)
@@ -1895,13 +1912,39 @@ function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number)
   for (let n: Waypoint | undefined = near; n?.parent; n = n.parent) out.unshift({ x: n.x, z: n.z })
   return out
 }
+// Units marching in formation often request exactly the same path in one
+// tick. Share the search, but let each fighter advance waypoints independently.
+const marches = new WeakMap<World, { frame: number; left: number; paths: Map<string, Point[]> }>()
+function march(w: World, grid: MapGrid, u: Point, goal: Point, owner: number, end: string) {
+  if (w.units.length < 80 || !('role' in u)) return route(w, grid, u, goal, owner)
+  let group = marches.get(w)
+  if (!group || group.frame !== w.frame) {
+    group = { frame: w.frame, left: 12000, paths: new Map() }
+    marches.set(w, group)
+  }
+  const id = owner + ':' + end + ':' + snap(u.x) + ',' + snap(u.z)
+  let path = group.paths.get(id)
+  if (!path) {
+    // Stagger mass orders across ticks. An uncached soldier can still take
+    // a collision-tested stride while waiting for its first path.
+    if (group.left <= 0) return
+    path = route(w, grid, u, goal, owner, group)
+    group.paths.set(id, path)
+  }
+  return path.slice()
+}
 function travel(w: World, grid: MapGrid, u: Point, goal: Point, speed: number, owner: number) {
   let aim = goal
   if (distance(u, goal) > 4 || !sight(w, u, goal)) {
     let cache = paths.get(u)
     const end = key({ x: snap(goal.x), z: snap(goal.z) }) + '@' + (routes.get(w) ?? 0)
     if (!cache || cache.end !== end || cache.until < w.frame) {
-      cache = { end, until: w.frame + 64, path: route(w, grid, u, goal, owner) }
+      const path = march(w, grid, u, goal, owner, end)
+      cache = {
+        end,
+        until: path ? w.frame + 64 : w.frame,
+        path: path ?? (cache?.end === end ? cache.path : []),
+      }
       paths.set(u, cache)
     }
     // Two abreast can straddle the exact centre of a waypoint indefinitely.
@@ -1914,7 +1957,7 @@ function travel(w: World, grid: MapGrid, u: Point, goal: Point, speed: number, o
     aim = cache.path[0] || goal
   }
   const d = distance(aim, u) || 1
-  const under = grid.get(key({ x: snap(u.x), z: snap(u.z) }))
+  const under = grid.get(cell(snap(u.x), snap(u.z)))
   const factor =
     under?.hp && (under.kind === 'Bridge' || under.kind === 'Road') ? 1.23 : level(w, u) < 0.3 ? 0.37 : 1
   const step = Math.min(d, (speed * factor) / 5)
@@ -1955,13 +1998,13 @@ function travel(w: World, grid: MapGrid, u: Point, goal: Point, speed: number, o
   u.z = p.z
   if ('role' in u) (u as Unit).facing = Math.atan2(dx, dz)
 }
-function civilianLife(w: World, grid: MapGrid, c: Citizen) {
+function civilianLife(w: World, grid: MapGrid, c: Citizen, formation: Formation) {
   const v = w.v[c.owner]
   if (c.wait > 0) {
     c.wait--
     return
   }
-  const threat = w.units.find((t) => isFoe(w, c.owner, t) && distance(c, t) < 7)
+  const threat = formation.find(c, 7, (t) => isFoe(w, c.owner, t), true)
   if (w.events.some((e) => e.kind === 'Storm' && e.owner === c.owner)) {
     const nearest = w.buildings.find(
       (b) => b.kind === 'Shelter' && b.owner === c.owner && b.hp && distance(c, b) <= protection.Shelter,
@@ -2020,7 +2063,7 @@ function reinforcements(w: World) {
   for (const f of Object.values(w.forts)) {
     if (f.status !== 'Active') continue
     const besieged =
-      w.units.some((u) => enemies(f, u.owner) && distance(u, f) < 30) ||
+      w.units.some((u) => Math.abs(u.x - f.x) < 30 && enemies(f, u.owner) && distance(u, f) < 30) ||
       w.v.some((v, i) => enemies(f, i) && !v.hero.sneak && distance(v.hero, f) < 30)
     if (!besieged) {
       if (f.mustered && (f.quiet = (f.quiet ?? 0) + 1) >= 90) {
@@ -2074,7 +2117,8 @@ function motion(w: World, second: boolean) {
     h.energy = Math.min(100, (h.energy ?? 100) + (h.block ? 0 : 2))
     if ((h.energy ?? 0) < 8) h.block = false
   }
-  projectiles(w)
+  const formation = new Formation(w.units)
+  projectiles(w, formation)
   const resolveCrowd = crowd(
     w,
     standing(w, [...w.units, ...w.citizens]),
@@ -2088,9 +2132,11 @@ function motion(w: World, second: boolean) {
           distance(b, t) < distance(a, t),
       ),
   )
-  for (const c of w.citizens) civilianLife(w, grid, c)
+  for (const c of w.citizens) civilianLife(w, grid, c, formation)
   const active = Object.values(w.forts).filter((f) => f.status === 'Active')
-  for (const u of w.units) {
+  const masks = w.v.map((_, i) => w.v.reduce((bits, _, j) => (hostile(w, i, j) ? bits | (2 << j) : bits), 1))
+  for (let pos = 0; pos < w.units.length; pos++) {
+    const u = w.units[pos]
     if (u.hp <= 0) continue
     u.id ??= ++w.uid
     const i = u.owner,
@@ -2101,17 +2147,22 @@ function motion(w: World, second: boolean) {
       fort = u.post ? w.forts[u.post] : null
     const friendly = i >= 0
     const fights = (j: number) => (friendly ? hostile(w, i, j) : isFoe(w, j, u))
-    const foes = w.units.filter(
-      (t) =>
-        t.hp > 0 &&
-        (friendly ? isFoe(w, i, t) : t.owner >= 0 && fights(t.owner)) &&
-        distance(t, u) < (arch ? spec.range : 9),
+    const enemy = formation.find(
+      u,
+      arch ? spec.range : 9,
+      (t) => t.hp > 0 && (friendly ? isFoe(w, i, t) : t.owner >= 0 && fights(t.owner)),
+      false,
+      false,
+      friendly ? masks[i] : ~1,
     )
-    const enemy = foes.sort((a, b) => distance(a, u) - distance(b, u))[0]
     const victim = w.v.find((v, j) => fights(j) && distance(u, v.hero) < (v.hero.sneak ? 2 : 7))
     const strong = friendly
       ? active.find(
-          (f) => (!f.crown || !defenders(f)) && enemies(f, i) && distance(f, u) < (arch ? spec.range : 6.3),
+          (f) =>
+            Math.abs(f.x - u.x) < (arch ? spec.range : 6.3) &&
+            (!f.crown || !defenders(f)) &&
+            enemies(f, i) &&
+            distance(f, u) < (arch ? spec.range : 6.3),
         )
       : undefined
     const home = base ? { x: base.x, z: base.z + 4 } : u.target
@@ -2198,7 +2249,7 @@ function motion(w: World, second: boolean) {
       if (!friendly || base.relations.includes('Hostile')) {
         for (let x = snap(u.x) - 3; x <= snap(u.x) + 3 && !target; x += 3)
           for (let z = snap(u.z) - 3; z <= snap(u.z) + 3; z += 3) {
-            const t = grid.get(x + ',' + z)
+            const t = grid.get(cell(x, z))
             if (
               t &&
               !t.scenery &&
@@ -2257,7 +2308,10 @@ function motion(w: World, second: boolean) {
       } else u.state = distance(u, aim) < 1 ? 'Hold' : 'March'
     }
     if (distance(u, aim) > 0.5) {
+      const x = u.x,
+        z = u.z
       const block = travel(w, grid, u, aim, pace, i)
+      formation.moved(pos, x, z)
       if (block && !block.scenery && solid(block) && fights(block.owner)) {
         if (masonry(block) || ['Moat', 'Canal', 'Drawbridge'].includes(block.kind)) u.state = 'Blocked'
         else strike(block)
@@ -2266,18 +2320,21 @@ function motion(w: World, second: boolean) {
   }
   resolveCrowd()
   if (second) {
+    formation.rebuild()
     for (const b of w.buildings)
       if (b.hp && tower(b.kind)) {
-        const foe = w.units
-          .filter((u) => isFoe(w, b.owner, u) && distance(b, u) <= protection[b.kind] && sight(w, b, u))
-          .sort((u, v) => distance(u, b) - distance(v, b))[0]
+        const foe = formation.find(
+          b,
+          protection[b.kind],
+          (u) => isFoe(w, b.owner, u) && sight(w, b, u),
+          false,
+          true,
+        )
         if (foe) hitUnit(w, foe, b.kind === 'Guard Tower' ? 36 : 20)
       }
     for (const f of active)
       if (f.status === 'Active') {
-        const near = w.units
-          .filter((u) => enemies(f, u.owner) && distance(u, f) < 19)
-          .sort((a, b) => distance(f, a) - distance(f, b))[0]
+        const near = formation.find(f, 19, (u) => enemies(f, u.owner))
         if (near) hitUnit(w, near, 13 + Math.min(25, Math.floor(f.max / 65)))
         else
           for (const [j, v] of w.v.entries())

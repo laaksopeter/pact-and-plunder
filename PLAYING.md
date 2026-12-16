@@ -16,6 +16,7 @@ Use **Trade road** to start with a public route to the river. **Frontier** moves
 | --- | --- |
 | Move the camera or hero | WASD |
 | Orbit and zoom | Q and E, right drag, scroll wheel |
+| Show or hide the performance meter | F8 in Lord or Hero mode |
 | Change village | Tab cycles through unclaimed seats |
 | Open the land atlas | L or Land |
 | Inspect the political map | M or the crown button |
@@ -156,6 +157,12 @@ Defeat a frontier garrison and choose its fate to unlock construction in that te
 
 Use Diplomacy to arrange aid or declare a feud. Heroes can travel to an allied village or annexed fort via its panel when empty-handed. Carry stolen gold home on foot or horseback. Siege damage, fires and depleted garrisons persist across saves.
 
+## Checking performance
+
+Press **F8** to see your local frame rate, the 95th percentile frame time and the number of moving figures in view. At 60 FPS each frame has about 16.7 ms. The host also sees the last simulation cost per step. A normal-speed campaign advances five steps a second, giving the host 200 ms per step. These measurements help distinguish slow drawing from a slow simulation.
+
+Large armies use a background simulation worker when supported. Fighter models simplify in the distance and use extra drawing batches as the army grows. Mass march orders share routes and spread long searches across several steps. Large online rooms compress updates automatically. Guests running older builds can still join, but everyone should refresh for the bandwidth savings.
+
 ## Saving and multiplayer
 
 The Realm Menu has a separate music toggle. Original synthesized themes follow peacetime, marching, incoming raids and disasters.
@@ -179,6 +186,7 @@ node --experimental-strip-types frontline.mjs
 node --experimental-strip-types geography.mjs
 node expansion.mjs
 node ports.mjs
+node battle-load.mjs
 node kingdoms.mjs
 node founding.mjs
 npm test
@@ -192,6 +200,8 @@ node theft.mjs
 node reunion.mjs
 RESUPPLY=1 node siege-benchmark.mjs Dawnmere 140 1800
 ```
+
+The battle load check uses four armies of 500, four kingdom plans and a Riverfall campaign. It reports simulation times for a field battle, an imperial siege and a long march. It also checks targeting, instance capacity, guest recovery after skipped updates and the precision of synchronized troops. Run it with Node 24. Use F8 in a browser to measure actual rendering.
 
 The opening balance check tests the first six minutes in 12 seeded four-village realms without player intervention. The accelerated campaign uses the host simulation and four scripted rulers for 3,600 seconds. Set `SECONDS_TO_TEST=7200` for a two-hour run. It writes campaign-results.json and campaign-save.json. The multiplayer test opens the resulting mature save with four independent Chromium sessions in one room. It checks guest controls and synchronization and records browser-results.json. Both four-client scripts use the published game by default.
 

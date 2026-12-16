@@ -2,7 +2,7 @@ import { shipId, modelOf } from './fleet'
 import { tower, directions } from './ramparts'
 import { radius as cityRadius } from './districts'
 import { decode } from './world'
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { FigureBatch } from './figures'
 import { known } from './frontier'
 import { protection } from './economy'
 import { troops, type Troop } from './expansion'
@@ -46,6 +46,16 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code))
 window.addEventListener('blur', () => keys.clear())
 function Object3({ group }: { group: T.Group }) {
+  const scenery = useMemo(() => group.children.filter((m) => m.userData.ranges) as T.InstancedMesh[], [group])
+  useFrame(({ camera }) => {
+    for (const m of scenery) {
+      // Bound the whole batch once before shortening any instance range.
+      if (!m.boundingSphere) m.computeBoundingSphere()
+      const d = camera.position.distanceTo(m.boundingSphere!.center) - m.boundingSphere!.radius * 0.45
+      m.count = m.userData.ranges[d < 37 ? 0 : d < 70 ? 1 : 2]
+      m.visible = m.count > 0
+    }
+  })
   useEffect(
     () => () => {
       group.traverse((m) => {
@@ -91,22 +101,44 @@ function Tile({ x, z, seed, cleared }: { x: number; z: number; seed: string; cle
   const group = useMemo(() => landscape(seed, x, z, cleared), [x, z, seed, cleared])
   return <Object3 group={group} />
 }
-// One dynamic draw call for walking figures, status bars and projectiles.
 function Mobile() {
-  const mesh = useRef<T.InstancedMesh>(null)
-  const bevel = useMemo(() => new RoundedBoxGeometry(1, 1, 1, 1, 0.21), [])
+  const samples = useRef({ frames: [] as number[], total: 0 })
+  const [near, far] = useMemo(() => [new FigureBatch(true), new FigureBatch(false)], [])
+  useEffect(
+    () => () => {
+      near.dispose()
+      far.dispose()
+    },
+    [near, far],
+  )
   const arrows = useMemo(() => new Map<number, Point & { start: number }>(), [])
-  const actors = useMemo(() => new Map<number, { x: number; z: number; angle: number; stride: number }>(), [])
-  const obj = useMemo(() => new T.Object3D(), [])
-  const color = useMemo(() => new T.Color(), [])
+  const actors = useMemo(
+    () =>
+      new Map<
+        number,
+        {
+          x: number
+          z: number
+          angle: number
+          stride: number
+          y: number
+          ground: number
+          frame: number
+          blend: number
+        }
+      >(),
+    [],
+  )
+  const present = useMemo(() => new Set<number>(), [])
+  const live = useMemo(() => new Set<number>(), [])
   const cull = useMemo(
     () => ({ frustum: new T.Frustum(), pv: new T.Matrix4(), body: new T.Sphere(new T.Vector3(), 2.4) }),
     [],
   )
   useFrame((state, dt) => {
-    const w = s.w,
-      m = mesh.current!
-    let k = 0
+    const w = s.w
+    near.count = far.count = 0
+    let batch = near
     function box(
       x: number,
       y: number,
@@ -118,146 +150,216 @@ function Mobile() {
       r = 0,
       tilt = 0,
     ) {
-      if (k >= m.instanceMatrix.count) return
-      obj.position.set(x, y, z)
-      obj.rotation.set(tilt, r, 0, 'YXZ')
-      obj.scale.set(a, b, d)
-      obj.updateMatrix()
-      m.setMatrixAt(k, obj.matrix)
-      m.setColorAt(k++, color.set(c))
+      batch.add(x, y, z, a, b, d, c, Math.cos(r), Math.sin(r), tilt)
     }
     state.camera.updateMatrixWorld()
     cull.frustum.setFromProjectionMatrix(
       cull.pv.multiplyMatrices(state.camera.projectionMatrix, state.camera.matrixWorldInverse),
     )
-    const present = new Set<number>()
-    for (const u of [...w.citizens, ...w.units]) {
-      const id = u.id!,
-        guard = 'hp' in u
-      if (distance(u, s.hero ? w.v[s.seat].hero : s.focus) > 84) continue
-      cull.body.center.set(u.x, surface(w, u) + 0.9, u.z)
-      if (!cull.frustum.intersectsSphere(cull.body)) continue
-      present.add(id)
-      let a = actors.get(id)
-      if (!a) {
-        a = { x: u.x, z: u.z, angle: 0, stride: 0 }
-        actors.set(id, a)
-      }
-      const d = distance(a, u),
-        amount = 1 - Math.exp(-dt * 10)
-      if (d > 0.035) {
-        const delta = Math.atan2(u.x - a.x, u.z - a.z) - a.angle
-        a.angle += Math.atan2(Math.sin(delta), Math.cos(delta)) * amount
-        a.stride += d * amount * 4
-      } else if (guard) a.angle = u.facing ?? a.angle
-      a.x += (u.x - a.x) * amount
-      a.z += (u.z - a.z) * amount
-      const y = surface(w, a),
-        r = a.angle,
-        cs = Math.cos(r),
-        sn = Math.sin(r)
-      const walk = d > 0.035 ? Math.sin(a.stride) : 0
-      const body = guard
-        ? (u.hit ?? -10) > w.frame - 2
-          ? '#ffffff'
-          : colors[u.owner] || '#c13426'
-        : ['#ab6140', '#f1b348', '#e2c494', '#4e706b'][id % 4]
-      function part(
-        dx: number,
-        dy: number,
-        dz: number,
-        sx: number,
-        sy: number,
-        sz: number,
-        c: string,
-        t = 0,
-      ) {
-        box(a!.x + dx * cs + dz * sn, y + dy, a!.z + dz * cs - dx * sn, sx, sy, sz, c, r, t)
-      }
-      if (guard && (u.role === 'Catapult' || u.role === 'Cannon')) {
-        part(0, 0.38, 0, 1.1, 0.34, 1.5, '#814525')
-        for (const sign of [-1, 1])
-          for (const end of [-1, 1]) part(0.58 * sign, 0.34, end * 0.48, 0.22, 0.65, 0.65, '#392c27')
-        if (u.role === 'Cannon') part(0, 0.8, 0.18, 0.51, 0.48, 1.88, '#3a4a50', -0.21)
-        else {
-          part(0, 1, 0, 0.19, 2.07, 0.19, '#ac7040', -0.6)
-          part(0, 1.8, -0.59, 0.58, 0.4, 0.65, '#4c4745')
+    present.clear()
+    const focus = s.hero ? w.v[s.seat].hero : s.focus
+    const turn = 1 - Math.exp(-dt * 10)
+    const crowded = w.units.length > 180
+    const detailed = crowded ? 14 : 24
+    for (const group of [w.citizens, w.units])
+      for (const u of group) {
+        const id = u.id!,
+          guard = 'hp' in u
+        if ((u.x - focus.x) ** 2 + (u.z - focus.z) ** 2 > 84 * 84) continue
+        let a = actors.get(id)
+        // Sample terrain once per simulation frame, then interpolate in 3D.
+        const ground = a?.frame === w.frame ? a.ground : surface(w, u)
+        cull.body.center.set(u.x, ground + 0.9, u.z)
+        if (!cull.frustum.intersectsSphere(cull.body)) continue
+        const depth = cull.body.center.distanceToSquared(state.camera.position)
+        batch = depth < detailed * detailed ? near : far
+        present.add(id)
+        if (!a) {
+          a = { x: u.x, z: u.z, angle: 0, stride: 0, y: ground, ground, frame: w.frame, blend: 0 }
+          actors.set(id, a)
         }
-        part(0, 0.57, -0.66, 0.9, 0.26, 0.23, body)
-        continue
-      }
-      const skin = ['#e5ad7f', '#bd7650', '#ebba8b', '#91503e', '#d89566'][id % 5]
-      const hair = ['#5e392b', '#4b302a', '#a45527', '#372120', '#b3793e', '#695246'][id % 6]
-      for (const side of [-1, 1]) {
-        part(0.11 * side, 0.086, 0.035 + side * walk * 0.16, 0.18, 0.16, 0.26, '#322622')
-        part(0.244 * side, 0.83, 0, 0.22, 0.22, 0.3, guard ? '#9aadb2' : body)
-        part(0.25 * side, 0.47, -side * walk * 0.13, 0.13, 0.14, 0.15, skin)
-        part(0.074 * side, 1.026, 0.162, 0.037, 0.052, 0.037, '#302424')
-        part(0.109 * side, 0.22, side * walk * 0.088, 0.156, 0.43, 0.174, '#48352b', walk * side * 0.46)
-        part(0.245 * side, 0.67, -side * walk * 0.11, 0.12, 0.4, 0.14, body, -side * walk * 0.5)
-      }
-      part(0, 0.62, 0, 0.43, 0.58, 0.33, body)
-      part(0, 0.5, 0, 0.45, 0.08, 0.36, '#54362b')
-      part(0, 1.02, 0, 0.33, 0.33, 0.32, skin)
-      part(0, 1.16, 0, 0.4, 0.18, 0.4, guard ? '#596b71' : hair)
-      part(0, 0.5, 0.19, 0.098, 0.085, 0.032, '#e8b754')
-      part(0, 0.88, 0, 0.39, 0.1, 0.37, guard ? '#c9b98d' : '#f6d29a')
-      part(0, 0.974, 0.17, 0.065, 0.068, 0.075, skin)
-      if (guard) {
-        part(0, 1.18, 0.01, 0.44, 0.06, 0.43, '#9baeb3')
-        part(0, 1.28, -0.018, 0.1, 0.14, 0.34, body)
-        part(0, 0.69, -0.189, 0.37, 0.51, 0.07, body, 0.13)
-        const hit = u.state === 'Fight' || u.state === 'Siege' || u.state === 'Breach'
-        const t = hit ? Math.max(0, (u.cooldown ?? 0) - w.frame) / 5 : 0
-        if (u.role === 'Archer') {
-          part(0.32, 0.76, 0.25, 0.82, 0.07, 0.08, '#613522')
-          part(0.32, 0.8, 0.27, 0.05, 0.05, 0.81, '#dad6cb')
+        // Interpolate evenly between host steps instead of slowing to a stop
+        // five times a second. Never extrapolate through a wall on a late packet.
+        if (w.frame !== a.frame) a.blend = 0.2 / s.speed
+        const amount = a.blend > 0 ? Math.min(1, dt / a.blend) : 1
+        a.blend = Math.max(0, a.blend - dt)
+        a.ground = ground
+        a.frame = w.frame
+        a.y += (ground - a.y) * amount
+        const d = Math.sqrt((a.x - u.x) ** 2 + (a.z - u.z) ** 2)
+        if (d > 0.035) {
+          const delta = Math.atan2(u.x - a.x, u.z - a.z) - a.angle
+          a.angle += Math.atan2(Math.sin(delta), Math.cos(delta)) * turn
+          a.stride += d * amount * 4
+        } else if (guard) a.angle = u.facing ?? a.angle
+        a.x += (u.x - a.x) * amount
+        a.z += (u.z - a.z) * amount
+        const y = a.y,
+          r = a.angle,
+          cs = Math.cos(r),
+          sn = Math.sin(r)
+        const walk = d > 0.035 ? Math.sin(a.stride) : 0
+        const body = guard
+          ? (u.hit ?? -10) > w.frame - 2
+            ? '#ffffff'
+            : colors[u.owner] || '#c13426'
+          : ['#ab6140', '#f1b348', '#e2c494', '#4e706b'][id % 4]
+        function part(
+          dx: number,
+          dy: number,
+          dz: number,
+          sx: number,
+          sy: number,
+          sz: number,
+          c: string,
+          t = 0,
+        ) {
+          batch.add(a!.x + dx * cs + dz * sn, y + dy, a!.z + dz * cs - dx * sn, sx, sy, sz, c, cs, sn, t)
+        }
+        if (guard && (u.role === 'Catapult' || u.role === 'Cannon')) {
+          part(0, 0.38, 0, 1.1, 0.34, 1.5, '#814525')
+          for (const sign of [-1, 1])
+            for (const end of [-1, 1]) part(0.58 * sign, 0.34, end * 0.48, 0.22, 0.65, 0.65, '#392c27')
+          if (u.role === 'Cannon') part(0, 0.8, 0.18, 0.51, 0.48, 1.88, '#3a4a50', -0.21)
+          else {
+            part(0, 1, 0, 0.19, 2.07, 0.19, '#ac7040', -0.6)
+            part(0, 1.8, -0.59, 0.58, 0.4, 0.65, '#4c4745')
+          }
+          part(0, 0.57, -0.66, 0.9, 0.26, 0.23, body)
+          continue
+        }
+        const skin = ['#e5ad7f', '#bd7650', '#ebba8b', '#91503e', '#d89566'][id % 5]
+        const hair = ['#5e392b', '#4b302a', '#a45527', '#372120', '#b3793e', '#695246'][id % 6]
+        // Keep silhouettes, banners and equipment readable as the camera
+        // pulls back. Tiny facial features are reserved for close inspection.
+        if (batch === far) {
+          const middle = depth < 42 * 42
+          if (middle) {
+            for (const side of [-1, 1])
+              part(side * 0.112, 0.215, side * walk * 0.09, 0.17, 0.43, 0.19, '#48352b', side * walk * 0.46)
+            part(0, 1.02, 0, 0.34, 0.33, 0.34, skin)
+            part(0, 1.18, 0, 0.43, 0.16, 0.43, guard ? '#899aa0' : hair)
+            if (guard) part(-0.23, 0.65, 0.22, 0.43, 0.53, 0.09, body)
+            part(0, 0.63, 0, 0.53, 0.61, 0.38, body)
+          } else {
+            part(0, 0.18, 0, 0.36, 0.36, 0.29, '#48352b')
+            part(0, 0.63, 0, 0.56, 0.68, 0.43, body)
+            part(0, 1.1, 0, 0.41, 0.35, 0.4, guard ? '#9badb1' : hair)
+          }
+          if (guard) {
+            if (u.role === 'Archer') part(0.3, 0.77, 0.23, 0.84, 0.095, 0.09, '#603a22')
+            else
+              part(
+                0.34,
+                0.83,
+                0.26,
+                0.091,
+                u.role === 'Pikeman' ? 2.15 : 1.46,
+                0.091,
+                '#c1b899',
+                u.state === 'Fight' ? 0.88 : 0.18,
+              )
+            if (!s.hero && middle && (u.hit ?? -10) > w.frame - 6) {
+              const hp = Math.min(1, u.hp / (troops[u.role as Troop]?.hp ?? 85))
+              box(
+                a.x,
+                y + 1.75,
+                a.z,
+                hp,
+                0.095,
+                0.08,
+                u.owner < 0 ? '#ff4c3c' : '#77ec99',
+                s.hero ? -s.yaw : s.yaw,
+              )
+            }
+          }
+          continue
+        }
+        for (const side of [-1, 1]) {
+          part(0.11 * side, 0.086, 0.035 + side * walk * 0.16, 0.18, 0.16, 0.26, '#322622')
+          part(0.244 * side, 0.83, 0, 0.22, 0.22, 0.3, guard ? '#9aadb2' : body)
+          part(0.25 * side, 0.47, -side * walk * 0.13, 0.13, 0.14, 0.15, skin)
+          part(0.074 * side, 1.026, 0.162, 0.037, 0.052, 0.037, '#302424')
+          part(0.109 * side, 0.22, side * walk * 0.088, 0.156, 0.43, 0.174, '#48352b', walk * side * 0.46)
+          part(0.245 * side, 0.67, -side * walk * 0.11, 0.12, 0.4, 0.14, body, -side * walk * 0.5)
+        }
+        part(0, 0.62, 0, 0.43, 0.58, 0.33, body)
+        part(0, 0.5, 0, 0.45, 0.08, 0.36, '#54362b')
+        part(0, 1.02, 0, 0.33, 0.33, 0.32, skin)
+        part(0, 1.16, 0, 0.4, 0.18, 0.4, guard ? '#596b71' : hair)
+        part(0, 0.5, 0.19, 0.098, 0.085, 0.032, '#e8b754')
+        part(0, 0.88, 0, 0.39, 0.1, 0.37, guard ? '#c9b98d' : '#f6d29a')
+        part(0, 0.974, 0.17, 0.065, 0.068, 0.075, skin)
+        if (guard) {
+          part(0, 1.18, 0.01, 0.44, 0.06, 0.43, '#9baeb3')
+          part(0, 1.28, -0.018, 0.1, 0.14, 0.34, body)
+          part(0, 0.69, -0.189, 0.37, 0.51, 0.07, body, 0.13)
+          const hit = u.state === 'Fight' || u.state === 'Siege' || u.state === 'Breach'
+          const t = hit ? Math.max(0, (u.cooldown ?? 0) - w.frame) / 5 : 0
+          if (u.role === 'Archer') {
+            part(0.32, 0.76, 0.25, 0.82, 0.07, 0.08, '#613522')
+            part(0.32, 0.8, 0.27, 0.05, 0.05, 0.81, '#dad6cb')
+          } else {
+            part(
+              0.34,
+              0.77,
+              0.24 + t * 0.36,
+              0.063,
+              u.role === 'Pikeman' ? 2.15 : 1.42,
+              0.063,
+              '#694634',
+              0.14 + t,
+            )
+            part(
+              0.34,
+              0.77 + 0.77 * Math.cos(0.14 + t),
+              0.24 + t * 0.36 + 0.77 * Math.sin(0.14 + t),
+              0.11,
+              0.22,
+              0.1,
+              '#edf1e0',
+              0.14 + t,
+            )
+            part(-0.22, 0.65, 0.225, 0.45, 0.52, 0.08, body)
+            part(-0.22, 0.65, 0.275, 0.07, 0.42, 0.025, '#ffda7e')
+          }
+          const health = Math.max(0, Math.min(1, u.hp / (troops[u.role as Troop]?.hp ?? (u.post ? 85 : 52))))
+          // A metre-wide bar at eye level can cover the whole first-person
+          // view. Only mark recently hit fighters outside arm's reach.
+          if (s.hero ? depth > 12 && (u.hit ?? -10) > w.frame - 5 : health < 0.98 || hit || u.owner < 0) {
+            const ang = s.hero ? -s.yaw : s.yaw
+            const width = s.hero ? 0.56 : 1
+            const top = y + (s.hero ? 2.04 : 1.75)
+            box(a.x, top, a.z, width * 1.06, width * 0.09, 0.07, '#301f1c', ang)
+            box(
+              a.x,
+              top + 0.01,
+              a.z,
+              width * health,
+              width * 0.105,
+              0.09,
+              u.owner < 0 ? '#ff4c3c' : '#77ec99',
+              ang,
+            )
+          }
         } else {
-          part(
-            0.34,
-            0.77,
-            0.24 + t * 0.36,
-            0.063,
-            u.role === 'Pikeman' ? 2.15 : 1.42,
-            0.063,
-            '#694634',
-            0.14 + t,
-          )
-          part(
-            0.34,
-            0.77 + 0.77 * Math.cos(0.14 + t),
-            0.24 + t * 0.36 + 0.77 * Math.sin(0.14 + t),
-            0.11,
-            0.22,
-            0.1,
-            '#edf1e0',
-            0.14 + t,
-          )
-          part(-0.22, 0.65, 0.225, 0.45, 0.52, 0.08, body)
-          part(-0.22, 0.65, 0.275, 0.07, 0.42, 0.025, '#ffda7e')
+          part(0, 1.02, -0.15, 0.36, 0.25, 0.1, hair)
+          if (u.job === 'Trader') part(0, 0.7, -0.25, 0.42, 0.39, 0.28, '#865328')
+          if (id % 3 === 0) {
+            part(0, 1.16, 0, 0.56, 0.065, 0.56, '#d79838')
+            part(0, 1.24, 0, 0.37, 0.14, 0.37, '#eabb59')
+          } else if (id % 3 === 1) {
+            part(0, 1.11, -0.21, 0.21, 0.22, 0.2, hair)
+            part(0, 0.63, 0.17, 0.28, 0.44, 0.044, '#f8deb2')
+          } else part(0, 0.93, 0.14, 0.23, 0.117, 0.1, hair)
         }
-        const health = Math.max(0, Math.min(1, u.hp / (troops[u.role as Troop]?.hp ?? (u.post ? 85 : 52))))
-        if (health < 0.98 || hit || u.owner < 0) {
-          const ang = s.hero ? -s.yaw : s.yaw
-          box(a.x, y + 1.75, a.z, 1.06, 0.09, 0.07, '#301f1c', ang)
-          box(a.x, y + 1.76, a.z, health, 0.105, 0.09, u.owner < 0 ? '#ff4c3c' : '#77ec99', ang)
-        }
-      } else {
-        part(0, 1.02, -0.15, 0.36, 0.25, 0.1, hair)
-        if (u.job === 'Trader') part(0, 0.7, -0.25, 0.42, 0.39, 0.28, '#865328')
-        if (id % 3 === 0) {
-          part(0, 1.16, 0, 0.56, 0.065, 0.56, '#d79838')
-          part(0, 1.24, 0, 0.37, 0.14, 0.37, '#eabb59')
-        } else if (id % 3 === 1) {
-          part(0, 1.11, -0.21, 0.21, 0.22, 0.2, hair)
-          part(0, 0.63, 0.17, 0.28, 0.44, 0.044, '#f8deb2')
-        } else part(0, 0.93, 0.14, 0.23, 0.117, 0.1, hair)
       }
-    }
     for (const id of actors.keys()) if (!present.has(id)) actors.delete(id)
-    const live = new Set<number>()
+    live.clear()
     for (const p of w.bolts) {
       const id = p.id ?? -1
+      cull.body.center.set(p.x, surface(w, p) + 1.1, p.z)
+      if (!p.hero && !cull.frustum.intersectsSphere(cull.body)) continue
       live.add(id)
       const a = arrows.get(id) ?? { x: p.x, z: p.z, start: state.clock.elapsedTime }
       const t = 1 - Math.exp(-dt * 13)
@@ -272,6 +374,11 @@ function Mobile() {
       const x = a.x - p.dz * drift,
         z = a.z + p.dx * drift
       const y = surface(w, a) + (local ? 1.36 + 0.18 * progress + (w.v[s.seat].hero.mounted ? 0.94 : 0) : 1.1)
+      batch = local ? near : far
+      if (!local && !p.siege && cull.body.center.distanceToSquared(state.camera.position) > 36 * 36) {
+        box(x, y, z, 0.085, 0.085, 1.37, '#ffca56', r)
+        continue
+      }
       if (p.siege) box(x, y, z, 0.36, 0.36, 0.36, '#302927', r)
       else {
         const tilt = local ? -0.12 * (1 - progress) - 0.035 : 0
@@ -297,16 +404,28 @@ function Mobile() {
       }
     }
     for (const id of arrows.keys()) if (!live.has(id)) arrows.delete(id)
-    m.count = k
-    if (k) {
-      m.instanceMatrix.clearUpdateRanges()
-      m.instanceMatrix.addUpdateRange(0, k * 16)
-      m.instanceMatrix.needsUpdate = true
-      if (m.instanceColor) {
-        m.instanceColor.clearUpdateRanges()
-        m.instanceColor.addUpdateRange(0, k * 3)
-        m.instanceColor.needsUpdate = true
+    near.upload()
+    far.upload()
+    if (s.metrics) {
+      const { frames } = samples.current
+      frames.push(dt * 1000)
+      const total = (samples.current.total += dt * 1000)
+      if (total >= 1000) {
+        const field = document.getElementById('performance-meter')
+        const p95 = frames.sort((a, b) => a - b)[Math.ceil(frames.length * 0.95) - 1]
+        if (field)
+          field.textContent = [
+            ((frames.length * 1000) / total).toFixed(1) + ' FPS',
+            p95.toFixed(1) + ' ms p95',
+            present.size + ' figures in view',
+            s.guest ? 'Guest' : s.stepMs.toFixed(1) + ' ms per simulation step',
+          ].join(' · ')
+        frames.length = 0
+        samples.current.total = 0
       }
+    } else if (samples.current.total) {
+      samples.current.frames.length = 0
+      samples.current.total = 0
     }
   })
   const heroes = useMemo(() => {
@@ -323,15 +442,8 @@ function Mobile() {
   }, [s.hero, s.seat, JSON.stringify(s.w.v.map((v) => v.hero))])
   return (
     <>
-      <instancedMesh
-        castShadow
-        receiveShadow
-        ref={mesh}
-        args={[bevel, undefined, 12000]}
-        frustumCulled={false}
-      >
-        <meshStandardMaterial flatShading />
-      </instancedMesh>
+      <primitive object={near.group} />
+      <primitive object={far.group} />
       <Object3 group={heroes} />
     </>
   )
@@ -551,6 +663,7 @@ function Walker() {
   const initial = useMemo<[number, number, number]>(() => [h.x, ground(h) + 0.82, h.z], [])
   useFrame(({ camera, clock }, dt) => {
     if (!body.current || !s.hero || s.pause) return
+    const h = s.w.v[s.seat].hero
     const a = body.current,
       p = a.translation(),
       y = ground(p) + 0.82
@@ -881,7 +994,9 @@ function Play() {
       ),
       JSON.stringify(
         Object.values(w.forts)
-          .filter((f) => known(w, s.seat, f))
+          .filter(
+            (f) => known(w, s.seat, f) && Math.abs(f.x - cx * 48) < 210 && Math.abs(f.z - cz * 48) < 210,
+          )
           .map((f) => [
             f.id,
             f.status,
@@ -895,6 +1010,12 @@ function Play() {
       JSON.stringify(w.rocks),
     ],
   )
+  useEffect(() => {
+    if (sun.current) {
+      sun.current.shadow.autoUpdate = false
+      sun.current.shadow.needsUpdate = true
+    }
+  }, [structure, clearing, cx, cz])
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.11),
       p = s.hero ? s.w.v[s.seat].hero : s.focus
@@ -903,6 +1024,7 @@ function Play() {
     if (sun.current) {
       const x = Math.round(p.x / 6) * 6,
         z = Math.round(p.z / 6) * 6
+      if (target.position.x !== x || target.position.z !== z) sun.current.shadow.needsUpdate = true
       target.position.set(x, 0, z)
       sun.current.position.set(x - 27, 42, z + 23)
     }
@@ -1118,7 +1240,7 @@ function Play() {
 // Do not redraw a covered landscape while a guest waits in a room.
 // On slow GPUs trade pixel density for input responsiveness.
 function Resolution({ setScale }: { setScale: (n: number) => void }) {
-  const sample = useRef({ count: 0, start: 0 })
+  const sample = useRef({ count: 0, start: 0, stable: 0 })
   useFrame(({ clock, viewport }) => {
     const t = clock.elapsedTime,
       read = sample.current
@@ -1127,12 +1249,15 @@ function Resolution({ setScale }: { setScale: (n: number) => void }) {
       return
     }
     read.count++
-    if (t - read.start < 4) return
+    if (t - read.start < 1.6) return
     const fps = read.count / (t - read.start)
     const current = viewport.dpr
-    if (fps < 17 && current > 0.68) setScale(Math.max(0.66, current - 0.25))
-    else if (fps > 46 && current < Math.min(devicePixelRatio, 1.35))
-      setScale(Math.min(devicePixelRatio, 1.35, current + 0.15))
+    read.stable = fps > 59 ? read.stable + 1 : 0
+    if (fps < 51 && current > 0.68) setScale(Math.max(0.66, current - (fps < 35 ? 0.24 : 0.12)))
+    else if (read.stable >= 4 && current < Math.min(devicePixelRatio, 1.35)) {
+      setScale(Math.min(devicePixelRatio, 1.35, current + 0.12))
+      read.stable = 0
+    }
     read.count = 0
     read.start = t
   })

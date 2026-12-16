@@ -1,9 +1,13 @@
+import { animate, replicate, enableDeltas, legacy, applyChanges, unpack } from './replication'
+import { Battle } from './battle'
 import { score, theme } from './music'
 import Peer from 'peerjs'
 import { directInvite, type Wire } from './direct'
-import { signature, checkpoint, readWorld, playerKey } from './checkpoints'
-import { act, realm, step, migrate, parcel, chunk, type World, type Point, type Command } from './world'
+import { checkpoint, savedThrough } from './autosave'
+import { signature, readWorld, playerKey } from './checkpoints'
+import { realm, migrate, parcel, chunk, type World, type Point, type Command } from './world'
 
+const battle = new Battle()
 let ctx: AudioContext | undefined
 export function unlock() {
   ctx ??= new AudioContext()
@@ -49,7 +53,10 @@ async function digest(w: World) {
 }
 export async function save(silent = false) {
   if (!s.w.party || s.seat < 0) return
-  if (!silent && !s.guest) broadcast(true)
+  if (!silent && !s.guest) {
+    battle.flush()
+    broadcast(true)
+  }
   try {
     await checkpoint(s.w, s.seat)
     s.saved = true
@@ -60,6 +67,7 @@ export async function save(silent = false) {
 }
 export async function loadGame(id?: string) {
   try {
+    await savedThrough().catch(() => {})
     const w = await readWorld(id)
     if (w) await host(w)
     else toast('No saved realm yet')
@@ -68,6 +76,8 @@ export async function loadGame(id?: string) {
   }
 }
 export async function exportGame() {
+  if (s.screen !== 'game') await savedThrough().catch(() => {})
+  battle.flush()
   const world = s.screen === 'game' ? structuredClone(s.w) : await readWorld()
   if (!world) return toast('No saved realm yet')
   const file = new Blob([JSON.stringify({ version: 1, world, sha256: await digest(world) })], {
@@ -102,6 +112,8 @@ export const s = {
   panel: '',
   saved: false,
   speed: 1,
+  metrics: false,
+  stepMs: 0,
   muted: localStorage.mute === 'yes',
   music: localStorage.music !== 'off',
   w: realm('Valiant', ['Harborkeep']),
@@ -223,6 +235,7 @@ let hostKey = ''
 const identities = new WeakMap<Wire, string>()
 let manual: ReturnType<typeof directInvite> | undefined
 function close() {
+  battle.stop()
   session++
   clearTimeout(timer)
   timer = 0
@@ -241,6 +254,8 @@ function close() {
   s.online = ''
   s.code = ''
   s.started = false
+  s.metrics = false
+  s.stepMs = 0
   s.guest = false
   s.id = 'host'
   s.seat = 0
@@ -248,8 +263,15 @@ function close() {
   dirty = false
 }
 export function menu() {
+  battle.stop()
   if (s.screen === 'game' && s.seat >= 0) {
-    if (!s.guest) broadcast(true)
+    // Queue the final full state synchronously, before closing the channels.
+    if (!s.guest)
+      for (const c of peers)
+        if (c.open) {
+          const packet = { w: s.w, claims: s.claims, started: s.started, snapshot: true }
+          c.send(legacy(c) ? packet : { text: JSON.stringify(packet) })
+        }
     void save(true)
   }
   close()
@@ -287,10 +309,12 @@ const baselines = new WeakMap<Wire, { buildings: string; forts: string }>()
 function broadcast(snapshot = false) {
   dirty = false
   if (!peers.length) return
+  replicate(peers, s.w, s.claims, s.started, snapshot, false)
+  if (!peers.some(legacy)) return
   const { buildings, forts, domains, ...state } = s.w
   const next = { buildings: JSON.stringify(buildings), forts: JSON.stringify(forts) }
   for (const c of peers)
-    if (c.open && (snapshot || c.dataChannel.bufferedAmount < 200000)) {
+    if (legacy(c) && c.open && (snapshot || c.dataChannel.bufferedAmount < 200000)) {
       const old = baselines.get(c)
       const w = {
         ...state,
@@ -348,8 +372,8 @@ export function cmd(type: string, extra: Omit<Command, 'type'> = {}) {
     return
   }
   const seq = s.w.seq
-  act(s.w, s.seat, c)
-  dirty = true
+  battle.order(s.w, s.seat, c)
+  if (type !== 'move' || s.w.seq !== seq || peers.some(legacy)) dirty = true
   if (s.w.seq !== seq) sound(s.w.sound)
   if (type !== 'move') update()
 }
@@ -366,7 +390,7 @@ function welcome(c: Wire, epoch: number) {
     for (const k in s.claims)
       if (s.claims[k] === c.peer) {
         delete s.claims[k]
-        s.w.v[+k].hero.block = false
+        battle.order(s.w, +k, { type: 'guard', j: 0 })
       }
     if (s.started) void save(true)
     broadcast()
@@ -387,6 +411,7 @@ function welcome(c: Wire, epoch: number) {
         c.send({ full: true })
         return
       }
+      if (data.deltas === 1) enableDeltas(c)
       identities.set(c, hash)
       peers.push(c)
       s.speed = 1
@@ -410,9 +435,10 @@ function welcome(c: Wire, epoch: number) {
       (j !== undefined && !Number.isInteger(j))
     )
       return
-    act(s.w, +seat, { type, x, z, value, j, endX, endZ })
-    dirty = true
-    update()
+    const seq = s.w.seq
+    battle.order(s.w, +seat, { type, x, z, value, j, endX, endZ })
+    if (type !== 'move' || s.w.seq !== seq || peers.some(legacy)) dirty = true
+    if (type !== 'move') update()
   })
 }
 function retry(reason: string) {
@@ -446,11 +472,19 @@ function retry(reason: string) {
 function receive(c: Wire, epoch: number) {
   link = c
   let first = true
-  c.on('data', (packet: any) => {
+  let inbox = Promise.resolve()
+  c.on('data', (message: any) => {
+    // Start decoding immediately, even if an earlier update is still waiting
+    // on the browser. Commit the results strictly in send order.
+    inbox = Promise.all([inbox, unpack(message)])
+      .then(([, packet]) => deliver(packet))
+      .catch(() => c.close())
+  })
+  function deliver(packet: any) {
     if (epoch !== session || c !== link || !packet) return
     if (packet.welcome) {
       s.id = packet.identity
-      c.send({ hello: playerKey(packet.welcome) })
+      c.send({ hello: playerKey(packet.welcome), deltas: typeof DecompressionStream !== 'undefined' ? 1 : 0 })
       return
     }
     if (packet.busy || packet.full) {
@@ -460,15 +494,22 @@ function receive(c: Wire, epoch: number) {
     }
     if (packet.motion) {
       if (s.started && !first) {
-        s.w.units = packet.units
-        s.w.bolts = packet.bolts
-        s.w.citizens = packet.citizens
+        s.w.units = packet.delta ? applyChanges(s.w.units, packet.delta) : packet.units
+        if (packet.heroes) animate(s.w, packet)
+        else {
+          s.w.bolts = packet.bolts
+          s.w.citizens = packet.citizens
+        }
         s.w.frame = packet.frame
       }
       return
     }
     if (!packet.w || !packet.claims) return
     const before = s.w.seq
+    if (packet.w.delta) {
+      packet.w.units = applyChanges(s.w.units, packet.w.delta)
+      delete packet.w.delta
+    }
     s.w = first ? packet.w : { ...s.w, ...packet.w }
     first = false
     retries = 0
@@ -489,7 +530,7 @@ function receive(c: Wire, epoch: number) {
       void save(true)
     }
     update()
-  })
+  }
   const lost = () => {
     if (epoch === session && link === c) retry('Host disconnected')
   }
@@ -650,39 +691,58 @@ setInterval(() => {
   }
   // Catch up after slow frames, with a ceiling after sleeping or minimizing.
   const count = Math.floor((now - simulatedAt) / 200)
-  if (count < 1) return
+  if (count < 1 || battle.busy) return
   simulatedAt += count * 200
   const seq = s.w.seq,
     second = s.w.time
   // Keep multiplayer and first-person physics on normal time.
   if (peers.length || s.hero) s.speed = 1
-  const warned = () => s.w.v.some((v) => v.warning || v.reprisal)
-  const quiet = !warned()
-  for (let n = 0; n < Math.min(count, 10) * s.speed; n++) {
-    step(s.w)
-    if (quiet && s.speed > 1 && warned()) {
-      s.speed = 1
-      break
+  const world = s.w,
+    frame = world.frame
+  battle.advance(world, Math.min(count, 10) * s.speed, s.speed > 1, (warning, elapsed, orders) => {
+    if (world !== s.w) return
+    s.stepMs = elapsed / Math.max(1, world.frame - frame)
+    if (warning) s.speed = 1
+    if (orders || s.w.seq !== seq) dirty = true
+    if (s.w.time !== second) {
+      if (s.w.seq !== seq) sound(s.w.sound)
+      if (s.w.events.some((e) => e.kind === 'Wildfire')) sound('fire')
+      if (Math.floor(s.w.time / 10) > Math.floor(second / 10)) void save(true)
+      broadcast()
+      update()
+    } else {
+      if (s.w.seq !== seq || orders) {
+        if (s.w.seq !== seq) sound(s.w.sound)
+        update()
+      }
+      if (dirty && peers.length) {
+        broadcast()
+        return
+      }
+      replicate(peers, s.w, s.claims, s.started, false, true)
+      for (const c of peers)
+        if (legacy(c) && c.open && c.dataChannel.bufferedAmount < 100000)
+          c.send({
+            motion: true,
+            units: s.w.units,
+            bolts: s.w.bolts,
+            citizens: s.w.citizens,
+            frame: s.w.frame,
+          })
     }
-  }
-  if (s.w.time !== second) {
-    if (s.w.seq !== seq) sound(s.w.sound)
-    if (s.w.events.some((e) => e.kind === 'Wildfire')) sound('fire')
-    if (Math.floor(s.w.time / 10) > Math.floor(second / 10)) void save(true)
-    broadcast()
-    update()
-  } else {
-    if (s.w.seq !== seq) update()
-    for (const c of peers)
-      if (c.open && c.dataChannel.bufferedAmount < 100000)
-        c.send({ motion: true, units: s.w.units, bolts: s.w.bolts, citizens: s.w.citizens, frame: s.w.frame })
-  }
-}, 200)
+  })
+}, 40)
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && s.screen === 'game') void save(true)
+  if (document.hidden && s.screen === 'game') {
+    battle.flush()
+    void save(true)
+  }
 })
 window.addEventListener('pagehide', () => {
-  if (s.screen === 'game') void save(true)
+  if (s.screen === 'game') {
+    battle.flush()
+    void save(true)
+  }
 })
 setInterval(() => {
   if (ctx?.state === 'running')

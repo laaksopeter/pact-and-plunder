@@ -9,12 +9,15 @@ import {
   reserved,
   retrySignal,
 } from './session'
+import { savedThrough } from './autosave'
 import { historyList, type Checkpoint } from './checkpoints'
 export function Campaigns() {
   const [list, set] = useState<Checkpoint[]>([])
   const [error, fail] = useState(false)
   useEffect(() => {
-    historyList()
+    savedThrough()
+      .catch(() => {})
+      .then(historyList)
       .then(set)
       .catch(() => fail(true))
   }, [])

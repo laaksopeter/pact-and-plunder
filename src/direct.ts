@@ -54,6 +54,14 @@ function wire(pc: RTCPeerConnection, channel: RTCDataChannel): Wire {
     dataChannel: channel,
     send(message) {
       if (!this.open) return
+      if (message.zipped instanceof ArrayBuffer) {
+        // Manual invites use the same JSON framing as legacy rooms.
+        const packed = new Uint8Array(message.zipped)
+        let text = ''
+        for (let i = 0; i < packed.length; i += 8192)
+          text += String.fromCharCode(...packed.subarray(i, i + 8192))
+        message = { zipped: btoa(text) }
+      }
       const bytes = encoder.encode(JSON.stringify(message))
       // Small ordered chunks support mature kingdoms on browsers with lower SCTP limits.
       try {

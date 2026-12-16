@@ -1141,6 +1141,7 @@ function HUD() {
   const f = Object.values(w.forts).find((t) => t.status === 'Defeated' && t.owner === i)
   return (
     <div className="hud">
+      {s.metrics && <output id="performance-meter" aria-live="off" />}
       <div className="top">
         <div className="row bar">
           <button className="plain" title="Switch village · Tab" onClick={cycle}>
@@ -1350,6 +1351,12 @@ function App() {
         e.target instanceof HTMLTextAreaElement
       )
         return
+      if (e.code === 'F8') {
+        e.preventDefault()
+        s.metrics = !s.metrics
+        update()
+        return
+      }
       if (e.key === 'Escape') {
         if (s.panel || s.selection || s.tool) panel('')
         else pause()
