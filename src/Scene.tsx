@@ -1,4 +1,8 @@
-﻿import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { known } from './frontier'
+import { protection } from './economy'
+import { troops, type Troop } from './expansion'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import {
   Physics,
   RigidBody,
@@ -85,6 +89,8 @@ function Tile({ x, z, seed, cleared }: { x: number; z: number; seed: string; cle
 // One dynamic draw call for walking figures, status bars and projectiles.
 function Mobile() {
   const mesh = useRef<T.InstancedMesh>(null)
+  const bevel = useMemo(() => new RoundedBoxGeometry(1, 1, 1, 1, 0.21), [])
+  const arrows = useMemo(() => new Map<number, Point & { start: number }>(), [])
   const actors = useMemo(() => new Map<number, { x: number; z: number; angle: number; stride: number }>(), [])
   const obj = useMemo(() => new T.Object3D(), [])
   const color = useMemo(() => new T.Color(), [])
@@ -135,7 +141,8 @@ function Mobile() {
       const d = distance(a, u),
         amount = 1 - Math.exp(-dt * 10)
       if (d > 0.035) {
-        a.angle = Math.atan2(u.x - a.x, u.z - a.z)
+        const delta = Math.atan2(u.x - a.x, u.z - a.z) - a.angle
+        a.angle += Math.atan2(Math.sin(delta), Math.cos(delta)) * amount
         a.stride += d * amount * 4
       } else if (guard) a.angle = u.facing ?? a.angle
       a.x += (u.x - a.x) * amount
@@ -162,7 +169,23 @@ function Mobile() {
       ) {
         box(a!.x + dx * cs + dz * sn, y + dy, a!.z + dz * cs - dx * sn, sx, sy, sz, c, r, t)
       }
+      if (guard && (u.role === 'Catapult' || u.role === 'Cannon')) {
+        part(0, 0.38, 0, 1.1, 0.34, 1.5, '#814525')
+        for (const sign of [-1, 1])
+          for (const end of [-1, 1]) part(0.58 * sign, 0.34, end * 0.48, 0.22, 0.65, 0.65, '#392c27')
+        if (u.role === 'Cannon') part(0, 0.8, 0.18, 0.51, 0.48, 1.88, '#3a4a50', -0.21)
+        else {
+          part(0, 1, 0, 0.19, 2.07, 0.19, '#ac7040', -0.6)
+          part(0, 1.8, -0.59, 0.58, 0.4, 0.65, '#4c4745')
+        }
+        part(0, 0.57, -0.66, 0.9, 0.26, 0.23, body)
+        continue
+      }
       for (const side of [-1, 1]) {
+        part(0.11 * side, 0.086, 0.035 + side * walk * 0.16, 0.18, 0.16, 0.26, '#322622')
+        part(0.244 * side, 0.83, 0, 0.22, 0.22, 0.3, guard ? '#9aadb2' : body)
+        part(0.25 * side, 0.47, -side * walk * 0.13, 0.13, 0.14, 0.15, '#e5ad7f')
+        part(0.074 * side, 1.026, 0.162, 0.037, 0.052, 0.037, '#302424')
         part(0.109 * side, 0.22, side * walk * 0.088, 0.156, 0.43, 0.174, '#48352b', walk * side * 0.46)
         part(0.245 * side, 0.67, -side * walk * 0.11, 0.12, 0.4, 0.14, body, -side * walk * 0.5)
       }
@@ -170,14 +193,29 @@ function Mobile() {
       part(0, 0.5, 0, 0.45, 0.08, 0.36, '#54362b')
       part(0, 1.02, 0, 0.33, 0.33, 0.32, '#df9866')
       part(0, 1.16, 0, 0.4, 0.18, 0.4, guard ? '#596b71' : '#713b1f')
+      part(0, 0.5, 0.19, 0.098, 0.085, 0.032, '#e8b754')
+      part(0, 0.88, 0, 0.39, 0.1, 0.37, guard ? '#c9b98d' : '#f6d29a')
+      part(0, 0.974, 0.17, 0.065, 0.068, 0.075, '#d8865e')
       if (guard) {
+        part(0, 1.18, 0.01, 0.44, 0.06, 0.43, '#9baeb3')
+        part(0, 1.28, -0.018, 0.1, 0.14, 0.34, body)
+        part(0, 0.69, -0.189, 0.37, 0.51, 0.07, body, 0.13)
         const hit = u.state === 'Fight' || u.state === 'Siege' || u.state === 'Breach'
         const t = hit ? Math.max(0, (u.cooldown ?? 0) - w.frame) / 5 : 0
         if (u.role === 'Archer') {
           part(0.32, 0.76, 0.25, 0.82, 0.07, 0.08, '#613522')
           part(0.32, 0.8, 0.27, 0.05, 0.05, 0.81, '#dad6cb')
         } else {
-          part(0.34, 0.77, 0.24 + t * 0.36, 0.063, 1.42, 0.063, '#694634', 0.14 + t)
+          part(
+            0.34,
+            0.77,
+            0.24 + t * 0.36,
+            0.063,
+            u.role === 'Pikeman' ? 2.15 : 1.42,
+            0.063,
+            '#694634',
+            0.14 + t,
+          )
           part(
             0.34,
             0.77 + 0.77 * Math.cos(0.14 + t),
@@ -191,7 +229,7 @@ function Mobile() {
           part(-0.22, 0.65, 0.225, 0.45, 0.52, 0.08, body)
           part(-0.22, 0.65, 0.275, 0.07, 0.42, 0.025, '#ffda7e')
         }
-        const health = Math.max(0, Math.min(1, u.hp / (u.role === 'Archer' ? 62 : u.owner < 0 ? 48 : 90)))
+        const health = Math.max(0, Math.min(1, u.hp / (troops[u.role as Troop]?.hp ?? (u.post ? 85 : 52))))
         if (health < 0.98 || hit || u.owner < 0) {
           const ang = s.hero ? -s.yaw : s.yaw
           box(a.x, y + 1.75, a.z, 1.06, 0.09, 0.07, '#301f1c', ang)
@@ -201,8 +239,48 @@ function Mobile() {
       else part(0, 1.11, 0, 0.48, 0.07, 0.48, '#cd9034')
     }
     for (const id of actors.keys()) if (!present.has(id)) actors.delete(id)
-    for (const p of w.bolts)
-      box(p.x, surface(w, p) + 1, p.z, 0.085, 0.085, 1.48, '#fff2a7', Math.atan2(p.dx, p.dz))
+    const live = new Set<number>()
+    for (const p of w.bolts) {
+      const id = p.id ?? -1
+      live.add(id)
+      const a = arrows.get(id) ?? { x: p.x, z: p.z, start: state.clock.elapsedTime }
+      const t = 1 - Math.exp(-dt * 13)
+      a.x += (p.x + p.dx * 1.5 - a.x) * t
+      a.z += (p.z + p.dz * 1.5 - a.z) * t
+      arrows.set(id, a)
+      const r = Math.atan2(p.dx, p.dz),
+        local = p.hero && s.hero && p.owner === s.seat
+      // Blend from the crossbow to the simulated flight path. Show the fletching against the ground.
+      const progress = local ? Math.min(1, (state.clock.elapsedTime - a.start) / 0.55) : 1
+      const drift = 0.34 * (1 - progress)
+      const x = a.x - p.dz * drift,
+        z = a.z + p.dx * drift
+      const y = surface(w, a) + (local ? 1.36 + 0.18 * progress + (w.v[s.seat].hero.mounted ? 0.94 : 0) : 1.1)
+      if (p.siege) box(x, y, z, 0.36, 0.36, 0.36, '#302927', r)
+      else {
+        const tilt = local ? -0.12 * (1 - progress) - 0.035 : 0
+        const yaw = r + (local ? 0.14 * (1 - progress) : 0)
+        const segment = (offset: number, width: number, height: number, len: number, color: string) => {
+          box(
+            x + offset * Math.sin(yaw),
+            y - offset * Math.sin(tilt),
+            z + offset * Math.cos(yaw),
+            width,
+            height,
+            len,
+            color,
+            yaw,
+            tilt,
+          )
+        }
+        segment(0, 0.055, 0.055, 1.32, '#ffca56')
+        segment(0.66, 0.1, 0.1, 0.17, '#efffff')
+        segment(-0.52, 0.19, 0.023, 0.29, '#e94c22')
+        segment(-0.52, 0.023, 0.19, 0.29, '#e94c22')
+        if (local) segment(-1.15, 0.026, 0.026, 1.05, '#fff6b4')
+      }
+    }
+    for (const id of arrows.keys()) if (!live.has(id)) arrows.delete(id)
     m.count = k
     if (k) {
       m.instanceMatrix.clearUpdateRanges()
@@ -229,12 +307,42 @@ function Mobile() {
   }, [s.hero, s.seat, JSON.stringify(s.w.v.map((v) => v.hero))])
   return (
     <>
-      <instancedMesh ref={mesh} args={[undefined, undefined, 10000]} frustumCulled={false}>
-        <boxGeometry />
+      <instancedMesh ref={mesh} args={[bevel, undefined, 12000]} frustumCulled={false}>
         <meshStandardMaterial flatShading />
       </instancedMesh>
       <Object3 group={heroes} />
     </>
+  )
+}
+function Vessel({ port, index }: { port: string; index: number }) {
+  const ref = useRef<T.Group>(null)
+  const b = s.w.buildings.find((b) => b.x + ',' + b.z === port)!
+  const boat = b.fleet![index]
+  const y = (p: Point) => Math.max(0, level(s.w, p)) + 0.15
+  useFrame(({ clock }, dt) => {
+    const ship = s.w.buildings.find((b) => b.x + ',' + b.z === port)?.fleet?.[index]
+    if (!ref.current || !ship) return
+    const a = ref.current.position,
+      t = 1 - Math.exp(-dt * 4)
+    if (distance(a, ship) > 0.4) ref.current.rotation.y = Math.atan2(ship.x - a.x, ship.z - a.z)
+    a.x += (ship.x - a.x) * t
+    a.z += (ship.z - a.z) * t
+    a.y += (y(a) + 0.04 * Math.sin(clock.elapsedTime * 3) - a.y) * t
+  })
+  const hull = useMemo(() => {
+    const m = new Batch()
+    m.add('rock', '#78412b', 0, 0.2, 0, 1.6, 0.96, 2.96)
+    m.add('box', '#d49858', 0, 0.54, 0, 1.1, 0.12, 1.92)
+    m.add('shaft', '#5d3821', 0, 1.42, 0, 0.095, 2.04, 0.095)
+    m.add('box', boat.kind === 'Trader' ? '#ffdfa3' : colors[b.owner], 0, 1.67, 0.09, 1.35, 1.23, 0.07)
+    m.flag(0, 2.4, 0, 0.61, colors[b.owner])
+    return m.group()
+  }, [boat.kind, b.owner])
+  const start = useRef<[number, number, number]>([boat.x, y(boat), boat.z])
+  return (
+    <group ref={ref} position={start.current}>
+      <Object3 group={hull} />
+    </group>
   )
 }
 function Effects() {
@@ -290,11 +398,12 @@ function Arms() {
     const a = hand.current!
     a.position.copy(camera.position)
     a.quaternion.copy(camera.quaternion)
-    a.translateX(0.41)
-    a.translateY(-0.36 + Math.sin(clock.elapsedTime * 4) * 0.008)
+    a.translateX(0.36)
+    a.translateY(-0.32)
     a.translateZ(-0.59)
     a.rotateZ(s.w.v[s.seat].hero.block ? 1.42 : 0.28)
-    a.rotateX(-0.32 - Math.max(0, 1 - (performance.now() - swing) / 290) * 1.32)
+    const recoil = Math.max(0, 1 - (performance.now() - swing) / 290)
+    a.rotateX(s.weapon === 'Bow' ? -0.09 - recoil * 0.12 : -0.32 - recoil * 1.32)
   })
   const h = s.w.v[s.seat].hero
   return (
@@ -329,10 +438,12 @@ function Arms() {
             <boxGeometry args={[0.1, 0.1, 0.73]} />
             <meshStandardMaterial color="#985735" />
           </mesh>
-          <mesh position-y={0.08}>
-            <boxGeometry args={[0.02, 0.02, 0.81]} />
-            <meshStandardMaterial color="#bbb" />
-          </mesh>
+          {(h.ready ?? 0) <= s.w.frame && (
+            <mesh position-y={0.08}>
+              <boxGeometry args={[0.026, 0.026, 0.81]} />
+              <meshStandardMaterial color="#ffc664" />
+            </mesh>
+          )}
         </>
       )}
     </group>
@@ -367,6 +478,7 @@ function Walker() {
     h = s.w.v[s.seat].hero
   const ground = (p: Point) => surface(s.w, p)
   const jump = useRef(false)
+  const eye = useRef<T.Vector3 | null>(null)
   const initial = useMemo<[number, number, number]>(() => [h.x, ground(h) + 0.82, h.z], [])
   useFrame(({ camera, clock }, dt) => {
     if (!body.current || !s.hero || s.pause) return
@@ -374,6 +486,8 @@ function Walker() {
       p = a.translation(),
       y = ground(p) + 0.82
     if (distance(h, p) > 5) {
+      eye.current = null
+      a.setLinvel({ x: 0, y: 0, z: 0 }, true)
       a.setTranslation({ x: h.x, y: ground(h) + 0.82, z: h.z }, true)
       return
     }
@@ -400,16 +514,15 @@ function Walker() {
       sent.current = clock.elapsedTime
       keys.delete('KeyE')
     }
-    camera.position.set(
-      p.x,
-      Math.max(p.y, y) +
-        0.84 +
-        (h.mounted ? 0.94 : 0) +
-        Math.sin(clock.elapsedTime * 10) * Math.min(dt, 0.025),
-      p.z,
-    )
+    // Decouple the eye from fixed physics ticks, foot contacts and mount transitions.
+    const height = Math.max(p.y, y) + 0.84 + (h.mounted ? 0.94 : 0)
+    const view = (eye.current ??= new T.Vector3(p.x, height, p.z))
+    view.x = T.MathUtils.damp(view.x, p.x, 32, dt)
+    view.z = T.MathUtils.damp(view.z, p.z, 32, dt)
+    view.y = T.MathUtils.damp(view.y, height, grounded ? 13 : 24, dt)
+    camera.position.copy(view)
     camera.rotation.set(s.pitch, -s.yaw, 0, 'YXZ')
-  })
+  }, -1)
   return (
     <>
       <TerrainBody key={chunk(h.x) + ',' + chunk(h.z)} x={chunk(h.x)} z={chunk(h.z)} />
@@ -419,13 +532,16 @@ function Walker() {
       {[
         ...s.w.buildings,
         ...Object.values(s.w.forts)
-          .filter((f) => distance(f, h) < 48)
+          .filter((f) => known(s.w, s.seat, f) && distance(f, h) < 48)
           .flatMap(cottages),
       ]
-        .filter((b) => (solid(b) || (b.hp && ['Gate', 'Bridge'].includes(b.kind))) && distance(b, h) < 35)
+        .filter(
+          (b) =>
+            (solid(b) || (b.hp && ['Gate', 'Bridge', 'Drawbridge'].includes(b.kind))) && distance(b, h) < 35,
+        )
         .map((b) => {
           const [x, z] = footprint(b),
-            bridge = b.kind === 'Bridge',
+            bridge = b.kind === 'Bridge' || (b.kind === 'Drawbridge' && b.open),
             half =
               b.kind === 'Keep'
                 ? 2.45
@@ -442,7 +558,11 @@ function Walker() {
             <RigidBody
               type="fixed"
               key={b.x + ',' + b.z + '-' + b.kind + '-' + b.turn + '-' + b.corner + '-' + b.open + '-' + half}
-              position={[b.x, bridge ? 0.89 : level(s.w, b) + half, b.z]}
+              position={[
+                b.x,
+                bridge ? (b.kind === 'Bridge' ? 0.89 : level(s.w, b) - 0.065) : level(s.w, b) + half,
+                b.z,
+              ]}
               colliders={false}
             >
               {b.kind === 'Gate' && b.open ? (
@@ -460,7 +580,7 @@ function Walker() {
           )
         })}
       {Object.values(s.w.forts)
-        .filter((f) => f.status !== 'Ruins' && distance(f, h) < 35)
+        .filter((f) => known(s.w, s.seat, f) && f.status !== 'Ruins' && distance(f, h) < 35)
         .map((f) => (
           <RigidBody type="fixed" key={f.id} position={[f.x, level(s.w, f) + 1, f.z]} colliders={false}>
             <CuboidCollider args={[3.32, 1, 3.32]} />
@@ -491,18 +611,7 @@ function Sites() {
     tool = s.tool
   if (tool === 'March' || !tool) return null
   const plan = p ? preview(w, i, tool, s.anchor ?? p, p, s.vertical) : null
-  const radius =
-    tool === 'Ditch'
-      ? 10
-      : tool === 'Shelter'
-        ? 14
-        : tool === 'Well'
-          ? 11
-          : tool === 'Watchtower'
-            ? 16
-            : tool === 'Market'
-              ? 15
-              : 0
+  const radius = protection[tool] ?? (tool === 'Market' ? 15 : 0)
   const color = plan?.reason || tool === 'Remove' ? '#ff4a40' : '#52ffac'
   return (
     <>
@@ -535,23 +644,34 @@ function Sites() {
         </mesh>
       )}
       {plan?.cells.map((t, j) => {
-        const wall = tool === 'Wall' || tool === 'Gate',
-          tall = !['Road', 'Bridge', 'Farm', 'Ditch', 'Remove'].includes(tool)
+        const ditch = tool === 'Ditch'
+        const wall = tool === 'Wall' || ditch || tool === 'Gate',
+          tall = !['Road', 'Bridge', 'Farm', 'Ditch', 'Remove', 'Canal', 'Moat'].includes(t.kind ?? tool)
         const y = Math.max(0.08, level(w, t))
+        const tint =
+          plan?.reason || !t.kind
+            ? color
+            : t.kind === 'House'
+              ? '#65d484'
+              : t.kind === 'Market'
+                ? '#4aabdb'
+                : t.kind === 'Road'
+                  ? '#ebd29b'
+                  : '#f8b83d'
         return (
           <group key={j} position={[t.x, y + 0.15, t.z]}>
             <mesh rotation-x={-Math.PI / 2}>
               <planeGeometry args={[2.89, 2.89]} />
-              <meshBasicMaterial transparent opacity={0.58} color={color} depthWrite={false} />
+              <meshBasicMaterial transparent opacity={0.58} color={tint} depthWrite={false} />
             </mesh>
             {(wall || tall) && (
-              <mesh position-y={wall ? 1 : 0.7}>
+              <mesh position-y={ditch ? 0.12 : wall ? 1 : 0.7}>
                 <boxGeometry
                   args={
                     wall
                       ? (t.turn ?? plan.turn)
-                        ? [0.5, 2, 3]
-                        : [3, 2, 0.5]
+                        ? [0.5, ditch ? 0.22 : 2, 3]
+                        : [3, ditch ? 0.22 : 2, 0.5]
                       : [2.3, tool === 'Watchtower' ? 3.8 : 2.3, 2]
                   }
                 />
@@ -574,6 +694,7 @@ function Play() {
       camera.updateProjectionMatrix()
     }
   }, [camera, s.hero])
+  const glide = useRef({ vx: 0, vz: 0, zoom: s.zoom, yaw: s.yaw, y: 1, focus: s.focus })
   const [area, setArea] = useState([chunk(s.focus.x), chunk(s.focus.z)])
   const [cx, cz] = area
   const clearing = useMemo(() => {
@@ -588,18 +709,21 @@ function Play() {
         .join(';')
   }, [w.buildings.length, JSON.stringify(w.buildings.map((b) => [b.x, b.z])), Object.keys(w.forts).length])
   const structure = useMemo(
-    () => town(w, { x: cx * 48, z: cz * 48 }),
+    () => town(w, { x: cx * 48, z: cz * 48 }, s.seat),
     [
       cx,
       cz,
       w.seed,
+      s.seat,
       JSON.stringify(
         w.buildings
           .filter((b) => Math.abs(b.x - cx * 48) < 111 && Math.abs(b.z - cz * 48) < 111)
           .map((b) => [b.x, b.z, b.kind, !!b.hp, b.tier, b.owner, b.planned, b.turn, b.corner, b.open]),
       ),
       JSON.stringify(
-        Object.values(w.forts).map((f) => [f.id, f.status, f.mustered, Math.floor(f.court.pop / 18)]),
+        Object.values(w.forts)
+          .filter((f) => known(w, s.seat, f) && distance(f, { x: cx * 48, z: cz * 48 }) <= 110)
+          .map((f) => [f.id, f.status, f.mustered, f.max, Math.floor(f.court.pop / 9)]),
       ),
       w.rocks.length,
     ],
@@ -608,19 +732,21 @@ function Play() {
     const dt = Math.min(delta, 0.11),
       p = s.hero ? s.w.v[s.seat].hero : s.focus
     if (!s.hero) {
+      const g = glide.current
+      const ground = Math.max(0, terrain(mapSeed(w), p.x, p.z))
+      if (g.focus !== p) Object.assign(g, { vx: 0, vz: 0, y: ground, yaw: s.yaw, zoom: s.zoom, focus: p })
       if (!s.pause) {
         const [x, z] = direction()
-        p.x += x * dt * s.zoom * 0.59
-        p.z += z * dt * s.zoom * 0.59
+        g.vx = T.MathUtils.damp(g.vx, x * g.zoom * 0.59, 14, dt)
+        g.vz = T.MathUtils.damp(g.vz, z * g.zoom * 0.59, 14, dt)
+        p.x += g.vx * dt
+        p.z += g.vz * dt
         s.yaw += (+keys.has('KeyQ') - +keys.has('KeyE')) * dt * 1.7
-      }
-      const y = Math.max(0, terrain(mapSeed(w), p.x, p.z)),
-        a = s.yaw,
-        l = s.zoom
-      const shake = s.w.events.some((e) => e.kind === 'Earthquake' && e.end - s.w.time > 40)
-        ? 0.14 * Math.sin(state.clock.elapsedTime * 52)
-        : 0
-      camera.position.set(p.x + l * 0.75 * Math.sin(a), y + l * 0.69 + shake, p.z + l * 0.75 * Math.cos(a))
+      } else g.vx = g.vz = 0
+      const y = (g.y = T.MathUtils.damp(g.y, ground, 6, dt)),
+        a = (g.yaw = T.MathUtils.damp(g.yaw, s.yaw, 19, dt)),
+        l = (g.zoom = T.MathUtils.damp(g.zoom, s.zoom, 15, dt))
+      camera.position.set(p.x + l * 0.75 * Math.sin(a), y + l * 0.69, p.z + l * 0.75 * Math.cos(a))
       camera.lookAt(p.x, y, p.z)
     }
     if (chunk(p.x) !== cx || chunk(p.z) !== cz) {
@@ -657,6 +783,8 @@ function Play() {
     function move(e: MouseEvent) {
       if (s.pause) return
       if (s.hero && (document.pointerLockElement || e.buttons === 2)) {
+        // Browsers can send a cursor warp when pointer lock takes effect.
+        if (Math.abs(e.movementX) > innerWidth * 0.25 || Math.abs(e.movementY) > innerHeight * 0.25) return
         s.yaw += e.movementX * 0.003
         s.pitch = T.MathUtils.clamp(s.pitch - e.movementY * 0.003, -1.35, 1.35)
       } else if (!s.hero) {
@@ -683,7 +811,13 @@ function Play() {
       }
       if (s.hero) {
         if (!document.pointerLockElement) canvas.requestPointerLock()?.catch(() => {})
-        if (performance.now() - swing > (s.weapon === 'Sword' ? 380 : 850)) {
+        const h = s.w.v[s.seat].hero
+        if (
+          !h.block &&
+          !h.carry &&
+          (h.ready ?? 0) <= s.w.frame &&
+          performance.now() - swing > (s.weapon === 'Sword' ? 380 : 850)
+        ) {
           swing = performance.now()
           cmd('attack', { x: Math.sin(s.yaw), z: -Math.cos(s.yaw), value: s.weapon })
         }
@@ -767,6 +901,13 @@ function Play() {
       {tiles}
       <Object3 group={structure} />
       <Mobile />
+      {w.buildings
+        .filter((b) => b.hp && b.fleet?.length)
+        .flatMap((b) =>
+          b.fleet!.map((ship, n) => (
+            <Vessel key={b.x + ',' + b.z + ship.kind} port={b.x + ',' + b.z} index={n} />
+          )),
+        )}
       <Effects />
       <mesh position={[cx * 48, 0, cz * 48]} rotation-x={-Math.PI / 2}>
         <planeGeometry args={[300, 300]} />
@@ -782,7 +923,7 @@ function Play() {
       )}
       {s.hero ? (
         <Suspense fallback={null}>
-          <Physics gravity={[0, -17, 0]} paused={s.pause} timeStep={1 / 60}>
+          <Physics updatePriority={-2} gravity={[0, -17, 0]} paused={s.pause} timeStep={1 / 60}>
             <Walker key={s.seat} />
           </Physics>
         </Suspense>

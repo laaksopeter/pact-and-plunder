@@ -1,3 +1,4 @@
+import { develop, threshold, renown } from './frontier.ts'
 import {
   type World,
   type Point,
@@ -22,7 +23,7 @@ export const goods = ['food', 'stone', 'ore', 'arms', 'cloth', 'timber'] as cons
 export type Good = (typeof goods)[number]
 export const value = { food: 2, stone: 4, ore: 5, arms: 12, cloth: 8, timber: 3 }
 export const work = ['Farm', 'Mill', 'Quarry', 'Mine', 'Smithy', 'Weaver', 'Woodlot']
-export const protection: Record<string, number> = { Well: 11, Ditch: 10, Shelter: 14 }
+export const protection: Record<string, number> = { Well: 20, Ditch: 10, Shelter: 24, Watchtower: 26 }
 export const profiles = {
   Mercantile: { need: 20, aggression: 0, offer: 'cloth' },
   Hospitable: { need: 10, aggression: 0, offer: 'food' },
@@ -50,6 +51,8 @@ export function stores() {
 }
 export type Stores = ReturnType<typeof stores>
 export type Court = {
+  base?: keyof typeof profiles
+  grain?: number
   lord: string
   nature: keyof typeof profiles
   pop: number
@@ -70,6 +73,7 @@ export function council(seed: string, f: Point, max: number): Court {
     ties: [],
     routes: [],
     wealth: 80,
+    grain: 40,
     cooldown: 0,
   }
 }
@@ -206,7 +210,9 @@ export function fee(v: Village) {
 export function enemies(f: Fort, i: number) {
   return i >= 0 && f.status === 'Active' && f.court.ties[i] === 'Hostile'
 }
-export function war(w: World, i: number, f: Fort) {
+export function war(w: World, i: number, f: Fort, defensive = false) {
+  if (enemies(f, i)) return
+  if (!defensive) renown(w.v[i], f.court.ties[i] === 'Allied' ? -18 : -6)
   const c = f.court
   c.ties[i] = 'Hostile'
   c.trust[i] = -20
@@ -225,9 +231,9 @@ export function negotiate(w: World, i: number, f: Fort, j: number) {
   const v = w.v[i],
     c = f.court,
     t = c.trust[i] ?? 0,
-    need = profiles[c.nature].need
+    need = threshold(v, c)
   let msg = ''
-  if (j === -1) return war(w, i, f)
+  if (j === -1) return war(w, i, f, true)
   if (j === -2) {
     if (v.gold < 40) return notify(w, 'Gifts cost 40 gold', '')
     v.gold -= 40
@@ -238,6 +244,7 @@ export function negotiate(w: World, i: number, f: Fort, j: number) {
     const truce = enemies(f, i)
     if (t < (truce ? 10 : need)) msg = 'Refused · need ' + (truce ? 10 : need) + ' trust'
     else {
+      if (c.ties[i] !== 'Allied') renown(v, truce ? 2 : 4)
       c.ties[i] = truce ? 'Neutral' : 'Allied'
       msg = truce ? 'Truce agreed' : 'Alliance signed'
     }
@@ -353,7 +360,7 @@ export function harvest(w: World, i: number, roads: Set<string>) {
     gate = gates(w, i)
   for (const g of goods) if (g !== 'timber') s[g] = Math.max(0, s[g] + made[g])
   // Fresh food beyond a season's reserve spoils. Other goods keep.
-  s.food = Math.min(s.food, 120 + made.use * 12)
+  s.food = Math.min(s.food, foodLimit(w, i, made.use))
   v.wood -= made.arms * 2
   const famine = s.food === 0 && made.food < 0
   if (famine !== s.hungry)
@@ -374,8 +381,7 @@ export function councils(w: World) {
   for (const f of Object.values(w.forts)) {
     if (f.status !== 'Active') continue
     const c = f.court
-    c.wealth = Math.min(400, c.wealth + Math.ceil(c.pop / 4))
-    if (w.time % 120 === 0 && c.pop < Math.floor(f.max * 0.73)) c.pop += 2
+    develop(w, f)
     if (w.time % 90 !== 0 || c.cooldown > w.time) continue
     const ix = w.v.map((v, i) => ({ i, d: distance(f, v) })).sort((a, b) => a.d - b.d)[0]
     if (ix.d > 190) continue
@@ -385,19 +391,23 @@ export function councils(w: World) {
     if (c.ties[i] === 'Allied') continue
     const threat = w.units.filter((u) => u.owner === i && distance(u, v) < 35).length
     const chance =
-      profiles[c.nature].aggression * (c.pop / 95) * Math.max(0.08, 1 - threat / 12) * (1 - trust / 50)
+      (profiles[c.nature].aggression + Math.max(0, -(v.reputation ?? 0)) / 180) *
+      (c.pop / 110) *
+      Math.max(0.15, 1 - threat / 18) *
+      Math.max(0, 1 - trust / 75) *
+      (1 - (v.reputation ?? 0) / 85)
     if (
       w.time >= 180 &&
       w.time >= (v.stock.raidAfter ?? 0) &&
       (enemies(f, i) || r() < chance) &&
       !w.events.some((e) => e.kind === 'Raid' && e.owner === i)
     ) {
-      if (!enemies(f, i)) war(w, i, f)
-      c.cooldown = w.time + 270
+      if (!enemies(f, i)) war(w, i, f, true)
+      c.cooldown = w.time + 270 + 2 * (v.reputation ?? 0)
       act(w, i, { type: 'event', value: 'Raid' })
-      v.stock.alarm = c.lord + ' sent a raiding party'
+      v.stock.alarm = c.lord + ' · ' + v.stock.alarm
       notify(w, v.name + ' · ' + v.stock.alarm)
-    } else if (trust >= profiles[c.nature].need && c.ties[i] !== 'Hostile' && r() < 0.45) {
+    } else if (trust >= threshold(v, c) && c.ties[i] !== 'Hostile' && r() < 0.45) {
       v.stock.report = c.lord + ' seeks an alliance · open Frontier'
     }
   }
@@ -407,7 +417,7 @@ export function councils(w: World) {
       continue
     const gate = open[Math.floor(r() * open.length)]
     const watched = w.buildings.some(
-      (b) => b.kind === 'Watchtower' && b.hp && b.owner === i && distance(gate, b) <= 14,
+      (b) => b.kind === 'Watchtower' && b.hp && b.owner === i && distance(gate, b) <= protection.Watchtower,
     )
     if (watched && r() > 0.18) continue
     const n = Math.min(v.gold, 25)
@@ -436,4 +446,10 @@ export function forecast(w: World) {
     i: (n - 1) % w.v.length,
     in: 155 * n - w.time,
   }
+}
+
+export function foodLimit(w: World, i: number, use: number) {
+  return (
+    120 + use * 12 + 60 * w.buildings.filter((b) => b.owner === i && b.hp && b.kind === 'Storehouse').length
+  )
 }

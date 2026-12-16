@@ -1,3 +1,4 @@
+import { score, theme } from './music'
 import Peer, { type DataConnection } from 'peerjs'
 import { act, realm, step, migrate, parcel, chunk, type World, type Point, type Command } from './world'
 
@@ -115,6 +116,7 @@ export const s = {
   panel: '',
   saved: false,
   muted: localStorage.mute === 'yes',
+  music: localStorage.music !== 'off',
   w: realm('Valiant', ['Harborkeep']),
   seat: 0,
   code: '',
@@ -474,3 +476,7 @@ setInterval(() => {
 window.addEventListener('pagehide', () => {
   if (s.screen === 'game' && !s.guest) void save(true)
 })
+setInterval(() => {
+  if (ctx?.state === 'running')
+    score(ctx, s.music && !s.muted && s.screen === 'game' && !s.pause ? theme(s.w, s.seat) : null)
+}, 95)

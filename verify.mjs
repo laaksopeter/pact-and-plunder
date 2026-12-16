@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { act } from './src/world.ts'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -49,6 +51,9 @@ async function run(count) {
       await shot('seat-' + count)
       return
     }
+    await click('Frontier')
+    await click(/^Send scout/)
+    await key('Escape')
     const cam = new T.PerspectiveCamera(53, 1100 / 720, 0.035, 220)
     cam.position.set(22.5 * Math.sin(0.44), 20.7, 22.5 * Math.cos(0.44))
     cam.lookAt(0, 0, 0)
@@ -137,12 +142,36 @@ async function run(count) {
     await text(/Mounted/)
     await key('v')
     await click('Militia')
-    for (let i = 0; i < 3; i++) await click(/Recruit/)
+    for (let i = 0; i < 3; i++) await click(/^Recruit/)
     await click(/^Archer ·/)
     await key('Escape')
+    // Retain the town built in the UI. Stage a late-game army for the two consecutive sieges.
+    await click('Realm Menu')
+    const stagedDownload = p.waitForEvent('download')
+    await click('Export Save')
+    const staged = JSON.parse(await fs.readFile(await (await stagedDownload).path(), 'utf8'))
+    const army = staged.world
+    army.v[0].gold += 6000
+    army.v[0].wood += 100
+    army.v[0].stock.stone += 18
+    act(army, 0, { type: 'build', value: 'Barracks', x: -78, z: 12 })
+    for (let n = 0; n < 2; n++) act(army, 0, { type: 'barracks', x: -78, z: 12 })
+    for (let n = 0; n < 19; n++) act(army, 0, { type: 'recruit', value: n % 3 ? 'Pikeman' : 'Cannon' })
+    assert(army.units.some((u) => u.role === 'Cannon'))
+    staged.sha256 = createHash('sha256').update(JSON.stringify(army)).digest('hex')
+    await p.locator('input[type=file]').setInputFiles({
+      name: 'siege.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(staged)),
+    })
+    await click('Start Realm')
     for (const [idx, fate] of ['Annex', 'Raze'].entries()) {
       await click('Frontier')
-      await p.locator('aside .slot').nth(idx).click()
+      await p
+        .locator('aside .slot')
+        .filter({ hasText: idx ? 'Elderford Hamlet' : 'Silverford Hold' })
+        .first()
+        .click()
       await click('March here')
       await p.waitForTimeout(idx ? 32000 : 18000)
       await shot('siege-' + idx)

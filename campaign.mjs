@@ -65,8 +65,15 @@ function run(i, t) {
     const f = nearest.find((f) => f.court.routes[i])
     if (f) call('envoy', { value: f.id, j: -3 })
   }
-  if (t === 65 || t === 2700)
-    for (let j = 0; j < 7; j++) call('recruit', { value: j % 3 ? 'Guard' : 'Archer' })
+  if (t === 2600) {
+    build('Barracks', 9, 9)
+    for (let tier = 1; tier < 3; tier++) call('barracks', { x: v.x + 9, z: v.z + 9 })
+  }
+  if (t === 2700) {
+    for (const value of ['Cannon', 'Catapult', 'Pikeman', 'Archer'])
+      for (let n = 0; n < 5; n++) call('recruit', { value })
+  }
+  if (t === 65) for (let j = 0; j < 7; j++) call('recruit', { value: j % 3 ? 'Guard' : 'Archer' })
   if (t === 90 || t === 2720) {
     const f = nearest.find((f) => !f.court.routes[i] && !attacks.has(f.id))
     if (f) {
@@ -123,6 +130,12 @@ for (let t = 0; t < time; t++) {
     timings.push(performance.now() - start)
   }
   if (w.units.some((u) => u.state === 'Fight' || u.state === 'Siege')) clashes++
+  // Well and shelter coverage can prevent a scheduled event from leaving a hazard.
+  for (const v of w.v) {
+    const alarm = v.stock.alarm.toLowerCase()
+    for (const kind of ['Wildfire', 'Storm', 'Earthquake', 'Flood'])
+      if (alarm.includes(kind.toLowerCase())) events.add(kind)
+  }
   for (const e of w.events) events.add(e.kind)
   if (w.time % 300 === 0 || w.time === time) {
     timings.sort((a, b) => a - b)

@@ -344,3 +344,131 @@ progress {
     padding-inline: 8px;
   }
 }
+
+.origins {
+  margin: 16px 0;
+  padding: 10px;
+  border: 1px solid #ba965a77;
+  background: #12232b;
+}
+
+.origins .row {
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.origins button {
+  font-size: 12px;
+  padding: 4px;
+}
+.originMap {
+  display: grid;
+  grid-template-columns: repeat(11, 1fr);
+  gap: 2px;
+}
+.originMap button {
+  min-height: 0;
+  aspect-ratio: 1;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  background: #677648;
+  color: #fbefd8;
+}
+.originMap button svg {
+  width: 14px;
+  height: 14px;
+}
+.originMap .Floodplain {
+  background: #326c89;
+  opacity: 1;
+}
+.originMap .Highlands {
+  background: #73635a;
+}
+.originMap .Forest {
+  background: #28584a;
+}
+.originMap .Farmland {
+  background: #977238;
+}
+.originMap button[aria-pressed='true'],
+.originMap button:hover:enabled {
+  background: #d4a350;
+  color: #17252b;
+  outline: 1px solid #ffe5af;
+}
+.petition {
+  background: #563e2b66;
+  border: 1px solid #ba965a77;
+  padding: 10px;
+}
+.tabs.categories {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.mapKey {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin-top: 7px;
+}
+.mapKey svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+  margin-right: 3px;
+}
+.mapKey .Forest {
+  color: #92d5af;
+}
+.mapKey .Farmland {
+  color: #e5b872;
+}
+.mapKey .Highlands {
+  color: #d7b3a0;
+}
+.mapKey .Floodplain {
+  color: #81cbe8;
+}
+.origins p {
+  font-size: 16px;
+  margin: 6px 0;
+}
+.origins small {
+  font-size: 14px;
+  display: block;
+}
+.origins label {
+  margin-top: 0;
+}
+@media (min-width: 860px) {
+  .card:has(.origins) {
+    width: min(925px, 96vw);
+    display: grid;
+    grid-template-columns: 1fr 1.1fr;
+    gap: 0 32px;
+    align-content: center;
+  }
+  .card:has(.origins) > :is(.orn, h2, .seats, .primary) {
+    grid-column: 1;
+  }
+  .card:has(.origins) .orn {
+    align-self: end;
+  }
+  .card:has(.origins) .seats {
+    align-self: center;
+  }
+  .card:has(.origins) .primary {
+    align-self: start;
+  }
+  .origins {
+    grid-column: 2;
+    grid-row: 1/5;
+    margin: 0;
+  }
+  .originMap {
+    width: min(100%, 43vh);
+    margin: auto;
+  }
+}

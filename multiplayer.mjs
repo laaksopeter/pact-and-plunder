@@ -121,8 +121,14 @@ try {
   await click(a, 'Diplomacy')
   console.log('PASS new reciprocal alliance and trade orders over PeerJS')
   await click(beta, 'Frontier')
+  await click(beta, /^Send scout/)
+  await beta
+    .getByText(/Scout returned/)
+    .first()
+    .waitFor({ timeout: 45000 })
   await beta
     .locator('aside .slot')
+    .filter({ hasNotText: /Unknown/ })
     .first()
     .evaluate((t) => t.click())
   await beta
