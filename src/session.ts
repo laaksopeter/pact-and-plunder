@@ -501,6 +501,14 @@ function connect(hosting: boolean) {
   const name = 'pact-plunder-v4-' + s.code
   const p = (peer = new Peer(hosting ? name : crypto.randomUUID(), options()))
   s.online = 'Connecting…'
+  // Some networks silently drop the signaling request without closing the socket.
+  // A late open can still succeed. Leave existing data channels alone.
+  window.setTimeout(() => {
+    if (peer !== p || p.open || s.online !== 'Connecting…') return
+    if (!hosting) return retry('Room service timed out')
+    s.online = 'Room service offline · retry or use a direct invite'
+    update()
+  }, 15000)
   p.on('error', (err) => {
     if (peer !== p) return
     if (hosting && err.type === 'unavailable-id' && !s.started) {

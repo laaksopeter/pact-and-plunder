@@ -163,5 +163,17 @@ The opening balance check tests the first six minutes in 12 seeded four-village 
 
 The browser checks save screenshots and video to `recordings/`. The online test uses two independent browser contexts and public signaling. The live test uses four and defaults to the published game. Set `GAME_URL` to target another deployment. Pushes to main publish the Vite dist directory through GitHub Actions. The base path is /pact-and-plunder/.
 
-
 The reunion check runs four browser profiles, tests a reconnect during play and rehosts from a guest save. Set `DIRECT=1` to test invite exchange, `SEATS=2` for a smaller room, or set `SIGNAL_URL`, `TURN_URL`, `TURN_USER` and `TURN_PASSWORD` for your test network. The siege benchmark funds a veteran force on a fresh Riverfall map. It includes the march from home and excludes recruitment time. With `RESUPPLY=1` the commander replaces losses every 150 game seconds. To compare an earned army against a world that has also grown, use `TARGET=Dawnmere node founding.mjs`.
+
+### Riverfall timing checks
+
+One growth route reached 572 residents and 14 plots at two hours. It held 25,990 gold before placing the 13,745-gold Kingdom. An alternative branch of the same save spent those funds on barracks, 114 soldiers and replacements. All four capitals below survived 20 minutes when tested independently against that earned force.
+
+For comparison, these controlled runs gave the attacker enough gold and people to start fully equipped against a fresh world. Times run from the march order until the capital falls at normal speed. They exclude building the army. Different roads, troop mixes, growth and alliances will change the result.
+
+| Capital | Starting defenders | Sent | Replacements | Time |
+| --- | ---: | ---: | ---: | ---: |
+| Alderreach Kingdom | 202 | 170 | 17 | 2m 33s |
+| Dawnmere Kingdom | 424 | 140 | 130 | 7m 58s |
+| Veyr Empire | 682 | 160 | 171 | 7m 46s |
+| Solenne Empire | 927 | 180 | 428 | 22m 40s |
