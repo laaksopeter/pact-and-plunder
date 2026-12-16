@@ -1,3 +1,10 @@
+import { Party, Direct, Campaigns } from './Party'
+import { reserved } from './session'
+import { courts, Powers, Lineage, Place, Subjects, courtView } from './Politics'
+import { sovereign } from './realms'
+import { Council, Intel, Infrastructure, Muster, StartingMap } from './Management'
+import { known, threshold } from './frontier'
+import { defaultSeat } from './world'
 import { createRoot } from 'react-dom/client'
 import { useState, useSyncExternalStore, useRef, useEffect, type ReactNode } from 'react'
 import {
@@ -57,6 +64,7 @@ import {
   snapshot,
   update,
   toast,
+  canAccelerate,
   unlock,
   sound,
   host,
@@ -168,7 +176,7 @@ function Title() {
           New Realm
           <ChevronRight />
         </button>
-        <button onClick={loadGame} disabled={!s.saved}>
+        <button onClick={() => loadGame()} disabled={!s.saved}>
           <FolderOpen />
           Load Saved Realm
           <ChevronRight />
@@ -180,6 +188,11 @@ function Title() {
         </button>
       </nav>
       <Files />
+      {s.saved && (
+        <button className="wide" onClick={() => go('campaigns')}>
+          Saved campaigns
+        </button>
+      )}
     </section>
   )
 }
@@ -197,47 +210,76 @@ function Card({ title, children, back = menu }: { title: string; children: React
   )
 }
 function Setup() {
+  const [starts, setStarts] = useState(names.map((_, i) => defaultSeat(i)))
   const [count, set] = useState(1),
     [labels, change] = useState([...names]),
     [seed, setSeed] = useState('Riverfall')
   return (
     <Card title="New Realm">
-      <label>Controlled villages</label>
-      <div className="row equal">
-        {[1, 2, 3, 4].map((i) => (
-          <button aria-pressed={i === count} key={i} onClick={() => set(i)}>
-            {i}
-          </button>
-        ))}
-      </div>
-      <label>Village names</label>
-      {labels.slice(0, count).map((name, i) => (
-        <div className="row" key={i}>
-          <Shield fill={colors[i]} />
-          <input
-            aria-label={'Village ' + (i + 1)}
-            maxLength={22}
-            value={name}
-            onChange={(e) => change(labels.map((l, j) => (j === i ? e.target.value : l)))}
-          />
+      <div className="seats">
+        <label>Controlled villages</label>
+        <div className="row equal">
+          {[1, 2, 3, 4].map((i) => (
+            <button
+              aria-pressed={i === count}
+              key={i}
+              onClick={() => {
+                if (i > count) {
+                  const next = starts.slice(0, count)
+                  while (next.length < i) {
+                    const pick = [
+                      defaultSeat(next.length),
+                      ...Array.from({ length: 121 }, (_, n) => ({
+                        x: ((n % 11) - 5) * 33,
+                        z: (Math.floor(n / 11) - 3) * 33,
+                      })),
+                    ].find((p) => p.x && next.every((a) => distance(p, a) >= 99))!
+                    next.push(pick)
+                  }
+                  setStarts(next)
+                }
+                set(i)
+              }}
+            >
+              {i}
+            </button>
+          ))}
         </div>
-      ))}
-      <label>World seed</label>
-      <div className="row">
-        <input
-          aria-label="World seed"
-          value={seed}
-          maxLength={60}
-          onChange={(e) => setSeed(e.target.value)}
-        />
-        <button
-          title="Random seed"
-          className="icon"
-          onClick={() => setSeed(Math.random().toString(36).slice(2, 10))}
-        >
-          <Dices />
-        </button>
+        <label>Village names</label>
+        {labels.slice(0, count).map((name, i) => (
+          <div className="row" key={i}>
+            <Shield fill={colors[i]} />
+            <input
+              aria-label={'Village ' + (i + 1)}
+              maxLength={22}
+              value={name}
+              onChange={(e) => change(labels.map((l, j) => (j === i ? e.target.value : l)))}
+            />
+          </div>
+        ))}
+        <label>World seed</label>
+        <div className="row">
+          <input
+            aria-label="World seed"
+            value={seed}
+            maxLength={60}
+            onChange={(e) => setSeed(e.target.value)}
+          />
+          <button
+            title="Random seed"
+            className="icon"
+            onClick={() => setSeed(Math.random().toString(36).slice(2, 10))}
+          >
+            <Dices />
+          </button>
+        </div>
       </div>
+      <StartingMap
+        seed={seed.trim() || 'Riverfall'}
+        names={labels}
+        points={starts.slice(0, count)}
+        choose={(index, p) => setStarts(starts.map((a, j) => (index === j ? p : a)))}
+      />
       <button
         className="wide primary"
         onClick={() =>
@@ -245,6 +287,7 @@ function Setup() {
             realm(
               seed.trim() || 'Riverfall',
               labels.slice(0, count).map((l, i) => l.trim() || names[i]),
+              starts.slice(0, count),
             ),
           )
         }
@@ -261,9 +304,9 @@ function Lobby() {
       <div className="row between">
         <div>
           <small>Room code</small>
-          <h2 className="code">{s.code}</h2>
+          <h2 className="code">{s.code || 'Direct'}</h2>
         </div>
-        <button onClick={copyRoom}>
+        <button onClick={copyRoom} disabled={!s.code}>
           <Copy />
           Copy Link
         </button>
@@ -277,12 +320,12 @@ function Lobby() {
           key={i}
           className="slot"
           aria-pressed={s.seat === i}
-          disabled={!!s.claims[i] && s.seat !== i}
+          disabled={reserved(i) || (!!s.claims[i] && s.seat !== i)}
           onClick={() => choose(i)}
         >
           <Shield fill={colors[i]} />
           {v.name}
-          <small>{s.seat === i ? 'You' : s.claims[i] ? 'Occupied' : 'Open'}</small>
+          <small>{s.seat === i ? 'You' : s.claims[i] ? 'Occupied' : reserved(i) ? 'Reserved' : 'Open'}</small>
         </button>
       ))}
       <p>
@@ -293,16 +336,18 @@ function Lobby() {
           : 'Start with any number of players. Press Tab in play to switch to an open village.'}
       </p>
       {!s.guest && (
-        <button className="primary wide" onClick={start}>
+        <button className="primary wide" disabled={s.seat < 0} onClick={start}>
           <Play />
           Start Realm
         </button>
       )}
+      <Party />
+      {!s.guest && s.w.v.length > 1 && <Direct host />}
     </Card>
   )
 }
 function Join() {
-  const [code, set] = useState(location.hash.slice(1, 5).toUpperCase())
+  const [code, set] = useState(s.code || location.hash.slice(1, 5).toUpperCase())
   return (
     <Card title="Join Room">
       <label>Four-letter room code</label>
@@ -317,10 +362,17 @@ function Join() {
         Join Room
         <ChevronRight />
       </button>
+      <Direct host={false} />
     </Card>
   )
 }
 function Relay() {
+  const [draft, setDraft] = useState({
+    turn: s.turn,
+    username: s.username,
+    credential: s.credential,
+    signal: s.signal,
+  })
   return (
     <Card title="Network" back={() => go('menu')}>
       <p>
@@ -332,19 +384,50 @@ function Relay() {
           <label>{['TURN URL', 'Username', 'Password'][i]}</label>
           <input
             type={i === 2 ? 'password' : 'text'}
-            value={s[v]}
+            value={draft[v]}
             onChange={(e) => {
-              s[v] = e.target.value
-              update()
+              setDraft({ ...draft, [v]: e.target.value })
             }}
           />
         </div>
       ))}
+      <label>Optional PeerServer URL</label>
+      <input
+        aria-label="PeerServer URL"
+        placeholder="Default room service"
+        value={draft.signal}
+        onChange={(e) => {
+          setDraft({ ...draft, signal: e.target.value.trim() })
+        }}
+      />
       <button
         className="wide primary"
         onClick={() => {
-          if (s.turn && !/^turns?:/i.test(s.turn)) return toast('Use a turn: or turns: URL')
-          Object.assign(sessionStorage, { turn: s.turn, turnuser: s.username, turnpass: s.credential })
+          if (draft.signal) {
+            try {
+              const u = new URL(draft.signal)
+              if (
+                (u.protocol !== 'https:' &&
+                  !(u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname))) ||
+                u.username ||
+                u.password ||
+                u.hash ||
+                u.search
+              )
+                throw Error()
+            } catch {
+              return toast('Use an HTTPS PeerServer address or leave it empty')
+            }
+          }
+
+          if (draft.turn && !/^turns?:/i.test(draft.turn)) return toast('Use a turn: or turns: URL')
+          Object.assign(sessionStorage, {
+            signal: draft.signal,
+            turn: draft.turn,
+            turnuser: draft.username,
+            turnpass: draft.credential,
+          })
+          Object.assign(s, draft)
           go('menu')
         }}
       >
@@ -359,26 +442,37 @@ function Guide() {
     <div className="guide">
       <h3>Lord view</h3>
       <p>
-        WASD pans, Q / E or right drag orbits, and the wheel zooms. Click a plot to inspect it. Tab switches
-        open seats. Use the compass to return home.
+        M opens the political map. WASD pans, Q / E or right drag orbits, and the wheel zooms. Click a plot to
+        inspect it. Tab switches open seats. Use the crosshair to return home. In solo play, click the speed
+        button to advance time.
+      </p>
+      <p>
+        Choose a crown to see its territories and allies. Visit its court to negotiate protection for 20 gold
+        per minute. Send scouts to reveal local powers and estimate their armies. Attacking a stronghold means
+        defeating its reserves before the keep can fall.
       </p>
       <h3>Land and construction</h3>
       <p>
         Press L to survey land. A plus marks a neighboring plot for sale. B opens Build. Drag roads and walls
         to form corners or paint rectangular housing, trade and craft zones. R turns a wall. Select an
-        existing wall to rotate it. Fit a gate into a straight wall or a private road under Defence. Click it
-        to open or close. An open gate allows trade and risks infiltration. Watchtowers help. Prolonged
-        closure hurts morale, income and alliances.
+        existing wall to rotate it. Fit a gate into a straight wall or any road on your land under Defence.
+        Click it to open or close. An open gate allows trade and risks infiltration. Watchtowers help.
+        Prolonged closure hurts morale, income and alliances.
       </p>
       <h3>Growing a town</h3>
+      <p>
+        Houses add beds. Food, jobs and morale attract families. Your first new plot needs 30 residents, 30
+        timber, two stone and 125 gold. A hall lets you govern ten more plots. Build → Plans includes a
+        Citadel for a clear plot and a Kingdom for a clear 3 × 3 block outside your home.
+      </p>
       <p>
         Every two to five seconds a zoned site near a road connected to your keep, outpost or annexed fort
         develops. Click the population counter to change taxes and check demand. Citizens travel between
         streets. Traders bring gold and builders repair nearby damage using timber.
       </p>
       <p>
-        Roads and a well within 11 units unlock stone homes, workshops and markets. A market within 15 and
-        watchtower within 16 plus 2 stone unlock the grand guild tier. Income arrives every six seconds.
+        Roads and a well within 20 units unlock stone homes, workshops and markets. A market within 15 and
+        watchtower within 26 plus 2 stone unlock the grand guild tier. Income arrives every six seconds.
       </p>
       <h3>Provisions and crafts</h3>
       <p>
@@ -392,9 +486,10 @@ function Guide() {
       </p>
       <h3>Diplomacy</h3>
       <p>
-        Trade with AI courts in Frontier. Gifts and exports build trust. Each ruler has different terms for an
-        alliance. Warlike rulers may raid a poorly defended neighbor. Allied rulers send supplies each minute.
-        Offer an alliance to friends in Diplomacy, then set up caravans. The buyer keeps at least 80 gold.
+        Send a scout in Frontier to locate courts. Train scouts for more accurate reports. Gifts and exports
+        build trust. Each ruler has different terms for an alliance. Warlike rulers may raid a poorly defended
+        neighbor. Allied rulers send supplies each minute. Offer an alliance to friends in Diplomacy, then set
+        up caravans. The buyer keeps at least 80 gold.
       </p>
       <h3>Conquest</h3>
       <p>
@@ -409,7 +504,9 @@ function Guide() {
         WASD to move, mouse to look, Space to jump, hold Shift to run or tap it to mount. Click to strike, F
         to switch weapons. Hold right click to guard. Rest between strikes to recover stamina. Buildings block
         shots. E fills a bucket at a well or river, douses flames, repairs a bridge, or takes gold from a
-        hostile keep. Return chests to your keep.
+        hostile treasury, storehouse or unprotected keep. Press C on foot to sneak. You can now also steal
+        from allies and neutral rulers with E. Get 14 m away before suspicion reaches 100%, then use E at your
+        keep. If caught, open Frontier to pay or refuse restitution within two minutes.
       </p>
     </div>
   )
@@ -451,28 +548,31 @@ function Route({ j, f }: { j?: number; f?: Fort }) {
 function Court({ f }: { f: Fort }) {
   const i = s.seat,
     c = f.court,
+    knownNature = s.w.v[i].reports?.[f.id]?.nature,
     p = profiles[c.nature],
     tie = c.ties[i] || 'Neutral'
   const send = (j: number) => cmd('envoy', { value: f.id, j })
   return (
     <>
       <label>
-        {c.lord} · {c.nature}
+        {c.lord} · {knownNature ?? 'Unknown disposition'}
       </label>
       <p>
-        {c.pop} residents · {tie} · {c.trust[i] ?? 0} trust
+        {tie} · {c.trust[i] ?? 0} trust
       </p>
       <p>
-        {c.nature === 'Warlike'
-          ? 'Often raids weak neighbors.'
-          : c.nature === 'Guarded'
-            ? 'May raid undefended holdings.'
-            : 'Favors peaceful trade.'}{' '}
+        {!knownNature
+          ? 'Send a scout to learn this ruler’s temperament.'
+          : knownNature === 'Warlike'
+            ? 'Often raids weak neighbors.'
+            : knownNature === 'Guarded'
+              ? 'May raid undefended holdings.'
+              : 'Favors peaceful trade.'}{' '}
         {tie === 'Allied'
           ? 'Sends ' + p.offer + ' each minute and helps repel raids.'
           : tie === 'Hostile'
             ? 'A truce requires 10 trust.'
-            : 'Alliance requires ' + p.need + ' trust. Trade earns 5 per shipment.'}
+            : 'Alliance requires ' + threshold(s.w.v[i], c) + ' trust. Trade earns 5 per shipment.'}
       </p>
       <div className="row equal">
         <button onClick={() => send(-2)}>Gift 40g · +10</button>
@@ -498,20 +598,18 @@ function Fate({ f }: { f: Fort }) {
   return (
     <>
       <h3>{f.name}</h3>
+      {f.status === 'Active' && <Lineage f={f} />}
       <p>
         {f.status} · {f.hp} / {f.max} strength
       </p>
       <progress max={f.max} value={f.hp} />
-      {f.status === 'Active' && (
-        <p>
-          {s.w.units.filter((u) => u.post === f.id).length || (!f.mustered ? defenders(f) : 0)} defenders ·{' '}
-          {s.w.units.filter((u) => u.owner === s.seat && distance(u, f) < 22).length} friendly nearby
-        </p>
-      )}
+      {f.status === 'Active' && <Intel f={f} />}
       {['Annexed', 'Ruins'].includes(f.status) && s.w.land[lot(f)] === s.seat && (
         <button
           className="primary wide"
           onClick={() => {
+            s.zoom = 30
+            s.yaw = 0.44
             center(f)
             panel('Build')
           }}
@@ -532,6 +630,10 @@ function Fate({ f }: { f: Fort }) {
       {f.status === 'Active' && (
         <>
           <Court f={f} />
+          <p>
+            In Hero view, press C on foot to sneak, then E at the gold seal southwest or barrels northeast of
+            the fort. Leave quickly and deliver the goods at your keep. Getting caught can cost an alliance.
+          </p>
           {f.court.ties[s.seat] !== 'Allied' && (
             <>
               <p>Marching here declares war and cancels trade.</p>
@@ -546,7 +648,8 @@ function Fate({ f }: { f: Fort }) {
       {f.status === 'Defeated' && f.owner === s.seat && (
         <>
           <p>
-            Victory! Both choices grant this plot. Annex for regular income or raze for loot and a clear site.
+            Annex the remaining territories for tribute, or raze the capital for loot and release its
+            provinces.
           </p>
           <button className="primary wide" onClick={() => cmd('fate', { value: f.id, j: 1 })}>
             Annex · +14 gold / +7 timber
@@ -561,15 +664,13 @@ function Fate({ f }: { f: Fort }) {
   )
 }
 function viewFort(f: Fort) {
-  center(f)
-  s.selection = { x: f.x, z: f.z }
-  update()
+  courtView(f)
 }
 function Inspector({ p }: { p: Point }) {
   const w = s.w,
     i = s.seat,
     b = w.buildings.find((b) => distance(p, b) < 0.1),
-    f = Object.values(w.forts).find((f) => distance(f, p) < 5)
+    f = Object.values(w.forts).find((f) => known(w, i, f) && (distance(f, p) < 5 || sovereign(w, p) === f))
   if (f && (!b || f.status !== 'Ruins')) return <Fate f={f} />
   if (!b)
     return (
@@ -599,6 +700,7 @@ function Inspector({ p }: { p: Point }) {
       <p>
         {w.v[b.owner].name} · {b.hp}% integrity
       </p>
+      <Infrastructure b={b} />
       {b.owner === i && b.kind === 'Gate' && b.hp > 0 && (
         <>
           <button className="primary wide" onClick={() => cmd('gate', { x: b.x, z: b.z })}>
@@ -606,7 +708,7 @@ function Inspector({ p }: { p: Point }) {
           </button>
           <p>
             {b.open
-              ? 'Caravans can enter. Watchtowers within 14 m reduce infiltration.'
+              ? 'Caravans can enter. Watchtowers within 26 m reduce infiltration.'
               : 'Closed to traffic. Closing every gate halts trade and erodes trust every 30s.'}{' '}
             Closed gates lower morale and taxes.
           </p>
@@ -658,13 +760,14 @@ function Inspector({ p }: { p: Point }) {
             : 'Waiting for a road connected to the keep or an outpost'}
         </p>
       )}
-      {b.owner === i && wall(b) && !b.corner && (
+      {b.owner === i && (wall(b) || ['Ditch', 'Drawbridge'].includes(b.kind)) && !b.corner && (
         <button className="wide" onClick={rotate}>
           <RotateCw />
           Rotate {b.kind.toLowerCase()} · {b.turn ? 'N–S' : 'E–W'}
         </button>
       )}
-      {b.owner === i && b.kind !== 'Keep' && !b.public && (
+      {((b.owner === i && !b.public && b.kind !== 'Keep') ||
+        (b.public && b.kind === 'Road' && w.land[lot(b)] === i)) && (
         <button
           className="wide"
           onClick={() => {
@@ -717,22 +820,7 @@ function Contents() {
             {v.stock.arms} arms · each saves 15 gold on recruitment. Patrol defends your village. March orders
             the company to a destination. Wounded soldiers withdraw for treatment.
           </p>
-          <button
-            className="wide"
-            disabled={v.gold < (v.stock.arms ? 25 : 40)}
-            onClick={() => cmd('recruit')}
-          >
-            <Plus />
-            Recruit · {v.stock.arms ? 25 : 40} gold
-          </button>
-          <button
-            className="wide"
-            disabled={v.gold < (v.stock.arms ? 45 : 60)}
-            onClick={() => cmd('recruit', { value: 'Archer' })}
-          >
-            <Plus />
-            Archer · {v.stock.arms ? 45 : 60} gold
-          </button>
+          <Muster />
           <button className="wide" onClick={() => cmd('patrol')}>
             <Shield />
             Patrol village
@@ -760,7 +848,25 @@ function Contents() {
           <p>
             Choose a court to trade, seek an alliance or march. Annex or raze after victory to claim land.
           </p>
+          {v.demand && (
+            <section className="demand">
+              <h3>{v.demand.name} demands restitution</h3>
+              <p>
+                Your hero was caught. Pay within {v.demand.due - w.time}s or lose more reputation.{' '}
+                {v.demand.reprisal ? 'Refusal also brings a retaliatory raid.' : ''}
+              </p>
+              <div className="row">
+                <button disabled={v.gold < v.demand.gold} onClick={() => cmd('restitution', { j: 1 })}>
+                  Pay {v.demand.gold} gold
+                </button>
+                <button onClick={() => cmd('restitution', { j: 0 })}>Refuse</button>
+              </div>
+            </section>
+          )}
+          <Subjects />
+          <Council />
           {Object.values(w.forts)
+            .filter((f) => known(w, i, f))
             .sort((a, b) => distance(v, a) - distance(v, b))
             .map((f) => (
               <button className="slot" key={f.id} onClick={() => viewFort(f)}>
@@ -768,7 +874,7 @@ function Contents() {
                   {f.name}
                   <br />
                   <small>
-                    {f.court.nature} · {f.court.ties[i] || 'Neutral'}
+                    {v.reports?.[f.id]?.nature ?? 'Unknown'} · {f.court.ties[i] || 'Neutral'}
                   </small>
                 </span>
                 <small>{f.status === 'Active' ? Math.round(distance(v, f)) + ' m' : f.status}</small>
@@ -854,8 +960,8 @@ function Contents() {
             Next · {forecast(w).kind} at {w.v[forecast(w).i].name} in {forecast(w).in}s
           </p>
           <p>
-            Wells stop fire within 11 m. Ditches protect crops and riverbanks within 10 m. Shelters protect
-            buildings from storms and quakes within 14 m.
+            Wells stop fire within 20 m. Ditches protect crops and riverbanks within 10 m. Shelters protect
+            buildings from storms and quakes within 24 m.
           </p>
           {v.stock.alarm && <p className="note">{v.stock.alarm}</p>}
           <div className="row equal">
@@ -892,6 +998,17 @@ function PauseMenu() {
       <section className="frame card">
         <Ornament />
         <h2>Realm Menu</h2>
+        <button
+          className="wide"
+          aria-pressed={s.music}
+          onClick={() => {
+            s.music = !s.music
+            localStorage.music = s.music ? 'on' : 'off'
+            update()
+          }}
+        >
+          Music · {s.music ? 'On' : 'Off'}
+        </button>
         <p>
           {s.online} · Room {s.code}
         </p>
@@ -903,15 +1020,17 @@ function PauseMenu() {
           <Save />
           Save Realm
         </button>
-        <button className="wide" onClick={loadGame}>
+        <button className="wide" onClick={() => loadGame()}>
           <FolderOpen />
           Load Saved Realm
         </button>
-        <button className="wide" onClick={copyRoom}>
+        <button className="wide" disabled={!s.code} onClick={copyRoom}>
           <Copy />
           Copy Link
         </button>
         <Files />
+        <Party />
+        {!s.guest && s.w.v.length > 1 && <Direct host />}
         <button className="wide" onClick={menu}>
           <LogOut />
           Main Menu
@@ -991,13 +1110,37 @@ function HUD() {
         <div className="row">
           {!s.hero && (
             <>
-              <button className="icon" title="Return home" onClick={() => center(v)}>
+              <button
+                className="icon"
+                title="Return home"
+                onClick={() => {
+                  s.zoom = 30
+                  s.yaw = 0.44
+                  center(v)
+                }}
+              >
                 <LocateFixed />
               </button>
               <button className="icon" title="Field Guide" onClick={() => panel('Field Guide')}>
                 <BookOpen />
               </button>
             </>
+          )}
+          {!s.hero && w.domains && (
+            <button className="icon" title="Political map" onClick={courts}>
+              <Crown />
+            </button>
+          )}
+          {canAccelerate() && (
+            <button
+              title="Game speed"
+              onClick={() => {
+                s.speed = s.speed === 1 ? 3 : s.speed === 3 ? 10 : 1
+                update()
+              }}
+            >
+              {s.speed}×
+            </button>
           )}
           <Sound />
           <button className="icon" title="Realm Menu" onClick={pause}>
@@ -1009,6 +1152,27 @@ function HUD() {
         <div>
           Day {1 + Math.floor(w.time / 180)} · {w.news}
         </div>
+        {v.demand && (
+          <button
+            onClick={() => {
+              if (s.hero) toggleHero()
+              panel('Frontier')
+            }}
+          >
+            Restitution · {v.demand.gold} gold · {v.demand.due - w.time}s · {s.hero ? 'V then ' : ''}Frontier
+          </button>
+        )}
+        {v.reprisal && (
+          <div>
+            Retaliation · {w.forts[v.reprisal.id]?.name} · {Math.max(0, v.reprisal.at - w.time)}s
+          </div>
+        )}
+        {v.offer && w.forts[v.offer]?.status === 'Active' && !s.hero && (
+          <button onClick={() => panel('Frontier')}>Offer of protection</button>
+        )}
+        {!!v.arrivals?.length && !s.hero && (
+          <button onClick={() => panel('Frontier')}>Refugees request shelter</button>
+        )}
         {v.stock.hungry && <button onClick={() => panel('Town')}>Food shortage · growth halted</button>}
         {v.stock.offers.some(Boolean) && <button onClick={() => panel('Diplomacy')}>Alliance offered</button>}
         {gates(w, i).locked && <button onClick={() => panel('Town')}>Gates shut · trade suspended</button>}
@@ -1036,16 +1200,31 @@ function HUD() {
               {h.block ? 'Guarding' : 'Stamina'} · {h.energy ?? 100}
             </small>
             <progress value={h.energy ?? 100} max="100" />
+            {h.pursuit ? (
+              <>
+                <small>
+                  Suspicion · {h.pursuit.risk}% · Escape {Math.max(0, Math.ceil(14 - distance(h, h.pursuit)))}{' '}
+                  m
+                </small>
+                <progress className="suspicion" value={h.pursuit.risk} max="100" />
+              </>
+            ) : h.carry && h.carry !== 'Water' ? (
+              <small>E at your keep to deliver</small>
+            ) : h.sneak ? (
+              <small>E to steal at another ruler’s stores</small>
+            ) : null}
           </div>
           <div className="bottom bar">
-            HP {h.hp} · {h.mounted ? 'Mounted' : 'On foot'} · {h.carry || s.weapon}　 F Weapon　 E Interact　
-            V Lord View
+            HP {h.hp} · {h.mounted ? 'Mounted' : h.sneak ? 'Sneaking' : 'On foot'} · {h.carry || s.weapon}　 C
+            Sneak　 F Weapon　 E Interact　V Lord View
           </div>
         </>
       ) : (
         <>
           {s.panel === 'Land' && <Atlas scout={viewFort} />}
-          {s.panel !== 'Land' && (s.panel || s.selection) && (
+          {s.panel === 'Powers' && <Powers inspect={viewFort} />}
+          <Place />
+          {s.panel !== 'Land' && s.panel !== 'Powers' && (s.panel || s.selection) && (
             <aside key={s.panel || JSON.stringify(s.selection)} className="frame">
               <button className="plain close" title="Close" onClick={() => panel('')}>
                 <X />
@@ -1078,7 +1257,13 @@ function App() {
   useEffect(() => {
     let shift = 0
     function key(e: KeyboardEvent) {
-      if (s.screen !== 'game' || e.repeat || e.target instanceof HTMLInputElement) return
+      if (
+        s.screen !== 'game' ||
+        e.repeat ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return
       if (e.key === 'Escape') {
         if (s.panel || s.selection || s.tool) panel('')
         else pause()
@@ -1089,10 +1274,12 @@ function App() {
         e.preventDefault()
         cycle()
       }
+      if (!s.hero && s.w.domains && e.code === 'KeyM') courts()
       if (!s.hero && e.code === 'KeyR') rotate()
       if (!s.hero && e.code === 'KeyB') panel('Build')
       if (!s.hero && e.code === 'KeyL') panel('Land')
       if (e.code === 'KeyV') toggleHero()
+      if (s.hero && e.code === 'KeyC') cmd('sneak')
       if (s.hero && e.code === 'KeyF') {
         s.weapon = s.weapon === 'Sword' ? 'Bow' : 'Sword'
         update()
@@ -1100,7 +1287,14 @@ function App() {
       if (e.code === 'ShiftLeft') shift = performance.now()
     }
     function up(e: KeyboardEvent) {
-      if (s.hero && e.code === 'ShiftLeft' && performance.now() - shift < 240) cmd('mount')
+      if (
+        s.screen === 'game' &&
+        !s.pause &&
+        s.hero &&
+        e.code === 'ShiftLeft' &&
+        performance.now() - shift < 240
+      )
+        cmd('mount')
     }
     window.addEventListener('keydown', key)
     window.addEventListener('keyup', up)
@@ -1132,6 +1326,10 @@ function App() {
           </div>
           {s.screen === 'menu' ? (
             <Title />
+          ) : s.screen === 'campaigns' ? (
+            <Card title="Saved campaigns">
+              <Campaigns />
+            </Card>
           ) : s.screen === 'new' ? (
             <Setup />
           ) : s.screen === 'lobby' ? (

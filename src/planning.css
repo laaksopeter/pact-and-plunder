@@ -344,3 +344,251 @@ progress {
     padding-inline: 8px;
   }
 }
+
+.origins {
+  margin: 16px 0;
+  padding: 10px;
+  border: 1px solid #ba965a77;
+  background: #12232b;
+}
+
+.origins .row {
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.origins button {
+  font-size: 12px;
+  padding: 4px;
+}
+.originMap {
+  display: grid;
+  grid-template-columns: repeat(11, 1fr);
+  gap: 2px;
+}
+.originMap button {
+  min-height: 0;
+  aspect-ratio: 1;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  background: #677648;
+  color: #fbefd8;
+}
+.originMap button svg {
+  width: 14px;
+  height: 14px;
+}
+.originMap .Floodplain {
+  background: #326c89;
+  opacity: 1;
+}
+.originMap .Highlands {
+  background: #73635a;
+}
+.originMap .Forest {
+  background: #28584a;
+}
+.originMap .Farmland {
+  background: #977238;
+}
+.originMap button[aria-pressed='true'],
+.originMap button:hover:enabled {
+  background: #d4a350;
+  color: #17252b;
+  outline: 1px solid #ffe5af;
+}
+.petition {
+  background: #563e2b66;
+  border: 1px solid #ba965a77;
+  padding: 10px;
+}
+.tabs.categories {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.mapKey {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin-top: 7px;
+}
+.mapKey svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+  margin-right: 3px;
+}
+.mapKey .Forest {
+  color: #92d5af;
+}
+.mapKey .Farmland {
+  color: #e5b872;
+}
+.mapKey .Highlands {
+  color: #d7b3a0;
+}
+.mapKey .Floodplain {
+  color: #81cbe8;
+}
+.origins p {
+  font-size: 16px;
+  margin: 6px 0;
+}
+.origins small {
+  font-size: 14px;
+  display: block;
+}
+.origins label {
+  margin-top: 0;
+}
+@media (min-width: 860px) {
+  .card:has(.origins) {
+    width: min(925px, 96vw);
+    display: grid;
+    grid-template-columns: 1fr 1.1fr;
+    gap: 0 32px;
+    align-content: center;
+  }
+  .card:has(.origins) > :is(.orn, h2, .seats, .primary) {
+    grid-column: 1;
+  }
+  .card:has(.origins) .orn {
+    align-self: end;
+  }
+  .card:has(.origins) .seats {
+    align-self: center;
+  }
+  .card:has(.origins) .primary {
+    align-self: start;
+  }
+  .origins {
+    grid-column: 2;
+    grid-row: 1/5;
+    margin: 0;
+  }
+  .originMap {
+    width: min(100%, 43vh);
+    margin: auto;
+  }
+}
+.politics {
+  position: relative;
+  width: min(1000px, 95vw);
+  max-height: 94vh;
+  padding: 20px 28px;
+  overflow: auto;
+}
+.politics h2 {
+  margin: 0 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.politics h2 svg,
+.place svg {
+  color: #ebc77c;
+}
+.atlasSpread {
+  display: grid;
+  grid-template-columns: 1.58fr 1fr;
+  gap: 24px;
+}
+.regions {
+  height: auto;
+  background: #1f3535;
+  width: 100%;
+  max-height: 68vh;
+  outline: 1px solid #c6a56c88;
+  display: block;
+}
+.regions text {
+  fill: #fff2cd;
+  stroke: #172723;
+  stroke-width: 8px;
+  paint-order: stroke;
+  text-anchor: middle;
+  font: 700 27px var(--heading);
+}
+.province {
+  cursor: pointer;
+}
+.province:hover {
+  filter: brightness(1.2);
+}
+.courtNotes {
+  max-height: 72vh;
+  overflow: auto;
+  padding-right: 10px;
+  scrollbar-width: thin;
+}
+.courtNotes p,
+.charter p {
+  font-size: 16px;
+  line-height: 1.25;
+  margin: 9px 0;
+}
+.courtNotes select {
+  width: 100%;
+  font: 600 19px var(--heading);
+  color: var(--gold);
+}
+.courtNotes .slot {
+  margin: 4px 0;
+  min-height: 35px;
+}
+.mapFoot {
+  font-size: 15px;
+  color: #c6d8cc;
+  margin-top: 8px;
+}
+.charter {
+  background: #20383b;
+  border: 1px solid #c5a36344;
+  border-radius: 4px;
+  padding: 9px 12px;
+  margin: 10px 0;
+}
+.charter label:first-child {
+  margin-top: 0;
+}
+.place {
+  position: absolute;
+  bottom: 106px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #12252be8;
+  border: 1px solid var(--line);
+  padding: 9px 24px;
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  pointer-events: none;
+}
+.place strong {
+  font: 600 18px var(--heading);
+  color: #f2d593;
+}
+.place small {
+  display: block;
+}
+@media (max-width: 760px) {
+  .atlasSpread {
+    display: block;
+  }
+  .courtNotes {
+    max-height: none;
+    margin-top: 10px;
+  }
+}
+.heroStatus {
+  min-width: 265px;
+}
+.heroStatus .suspicion {
+  accent-color: #e69756;
+}
+.demand {
+  border: 1px solid #bd9459;
+  padding: 10px;
+  margin: 8px 0;
+}

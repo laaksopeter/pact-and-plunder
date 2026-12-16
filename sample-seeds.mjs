@@ -18,14 +18,16 @@ for (const seed of [
   'Green',
 ]) {
   const w = realm(seed, names)
-  const attacks = new Set(),
+  const attacks = new Map(),
     clashes = new Set()
   for (let t = 0; t < 360; t++) {
     tick(w)
-    for (const f of Object.values(w.forts)) if (f.court.ties.includes('Hostile')) attacks.add(f.id)
+    // A court may recover from a shortage and change temperament after declaring war.
+    for (const f of Object.values(w.forts))
+      if (f.court.ties.includes('Hostile') && !attacks.has(f.id)) attacks.set(f.id, f.court.nature)
     for (const u of w.units) if (u.state === 'Fight') clashes.add(t)
   }
-  const byNature = [...attacks].map((id) => w.forts[id].court.nature)
+  const byNature = [...attacks.values()]
   const towns = w.v.map((v, i) => ({
     name: v.name,
     biome: resources(w, v).area,

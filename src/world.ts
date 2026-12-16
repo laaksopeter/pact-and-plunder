@@ -1,3 +1,42 @@
+import { take, answerDemand, theftTick, type Demand, type Pursuit } from './theft.ts'
+import { districts } from './districts.ts'
+import {
+  administration,
+  discovered,
+  found,
+  sovereign,
+  pledge,
+  release,
+  politics,
+  settlers,
+  type Crown,
+} from './realms.ts'
+import {
+  army,
+  blueprint,
+  damageList,
+  layouts,
+  launch,
+  loot,
+  sail,
+  troops,
+  vaults,
+  type Site,
+  type Ship,
+  type Troop,
+} from './expansion.ts'
+import {
+  asylum,
+  collapse,
+  dispatch,
+  frontierTick,
+  known,
+  renown,
+  type Mission,
+  type Refugees,
+  type Report,
+} from './frontier.ts'
+import { protection, type Good } from './economy.ts'
 import {
   type Stores,
   type Court,
@@ -25,6 +64,14 @@ export type Point = { x: number; z: number }
 export const names = ['Harborkeep', 'Ironvale', 'Greenford', 'Ashwick']
 export const colors = ['#338fa4', '#c44938', '#719840', '#8b66a7']
 export const prices = {
+  Hall: 185,
+  Barracks: 125,
+  Treasury: 100,
+  Storehouse: 75,
+  Moat: 22,
+  Drawbridge: 55,
+  Canal: 24,
+  Harbor: 125,
   Woodlot: 42,
   Farm: 35,
   Mill: 50,
@@ -47,7 +94,11 @@ export const prices = {
 }
 export type Kind = keyof typeof prices | 'Keep'
 export type Building = Point & {
+  fleet?: Ship[]
+  export?: Good
+  north?: boolean
   scenery?: boolean
+  royal?: boolean
   corner?: boolean
   open?: boolean
   paved?: boolean
@@ -60,6 +111,7 @@ export type Building = Point & {
   tier: number
 }
 export type Fort = Point & {
+  crown?: Crown
   court: Court
   id: string
   name: string
@@ -67,11 +119,12 @@ export type Fort = Point & {
   max: number
   owner: number
   mustered?: boolean
+  quiet?: number
   status: 'Active' | 'Defeated' | 'Annexed' | 'Ruins'
 }
 export type Unit = Point & {
   id?: number
-  role?: 'Guard' | 'Archer' | 'Raider' | 'Sentry'
+  role?: Troop | 'Raider' | 'Sentry'
   post?: string
   order?: 'Patrol' | 'March' | 'Hold' | 'Withdraw'
   cooldown?: number
@@ -86,6 +139,17 @@ export type Unit = Point & {
 export type EventKind = 'Wildfire' | 'Flood' | 'Earthquake' | 'Raid' | 'Aid' | 'Storm'
 export type Hazard = Point & { kind: EventKind; end: number; owner: number }
 export type Village = Point & {
+  reputation?: number
+  demand?: Demand
+  reprisal?: { id: string; at: number }
+  scout?: number
+  reports?: Record<string, Report>
+  mission?: Mission
+  arrivals?: Refugees[]
+  residents?: number
+  patron?: string
+  offer?: string
+  settlers?: number
   stock: Stores
   name: string
   gold: number
@@ -94,6 +158,8 @@ export type Village = Point & {
   honors?: number
   hero: Point & {
     energy?: number
+    sneak?: boolean
+    pursuit?: Pursuit
     block?: boolean
     ready?: number
     hp: number
@@ -103,8 +169,20 @@ export type Village = Point & {
   relations: string[]
 }
 export type Citizen = Point & { owner: number; id: number; job: string; dest: Point; wait: number }
-export type Bolt = Point & { dx: number; dz: number; range: number; owner: number; power: number }
+export type Bolt = Point & {
+  id?: number
+  hero?: boolean
+  siege?: boolean
+  dx: number
+  dz: number
+  range: number
+  owner: number
+  power: number
+}
 export type World = {
+  party?: import('./checkpoints').Party
+  domains?: Record<string, string>
+  chronicle?: string[]
   land: Record<string, number>
   legacy?: boolean
   frame: number
@@ -156,14 +234,19 @@ export function rng(seed: string, x: number, z: number) {
 }
 const phase = new Map<string, number>()
 export function terrain(seed: string, x: number, z: number) {
+  const ancient = seed.startsWith('age:')
+  if (ancient) seed = seed.slice(4)
   const old = seed.startsWith('legacy:')
   if (old) seed = seed.slice(7)
   if (!phase.has(seed)) phase.set(seed, (murmur(seed) % 628) / 100)
   const a = phase.get(seed)!,
     d = Math.abs(x),
-    r = old ? Math.max(0, Math.abs(z - 18) - 30) : Math.max(0, Math.abs(z - 66) - 186)
+    r = old ? Math.max(0, Math.abs(z - 18) - 30) : Math.max(0, Math.abs(z - 66) - (ancient ? 505 : 186))
   const bank = Math.abs(x - Math.min(10, r * 0.12) * Math.sin(z * 0.04 + a)) - 4
-  const coast = Math.min(1, Math.max(0, (old ? Math.max(d, r) - 62 : Math.max(d - 190, r)) / 38))
+  const coast = Math.min(
+    1,
+    Math.max(0, (old ? Math.max(d, r) - 62 : Math.max(d - (ancient ? 525 : 190), r)) / 38),
+  )
   const h =
     Math.sin(x * 0.052 + a) * Math.cos(z * 0.075) +
     Math.sin(z * 0.029 + a) * 0.8 +
@@ -183,7 +266,7 @@ export const decode = (k: string) => {
   const [x, z] = k.split(',').map(Number)
   return { x, z }
 }
-export const mapSeed = (w: World) => (w.legacy ? 'legacy:' + w.seed : w.seed)
+export const mapSeed = (w: World) => (w.legacy ? 'legacy:' + w.seed : w.domains ? 'age:' + w.seed : w.seed)
 export const level = (w: World, p: Point) => terrain(mapSeed(w), p.x, p.z)
 const adjacent = [
   [-1, 0],
@@ -199,7 +282,7 @@ export function frontier(seed: string, i: number, j: number): Fort | null {
   const rand = rng(seed, i, j),
     n = Math.floor(rand() * 3)
   if (terrain(seed, x, z) < 0.7) return null
-  const max = [110, 170, 230][n]
+  const max = [130, 215, 320][n] + Math.floor(rand() * 45)
   return {
     court: council(seed, { x, z }, max),
     id: 'c' + key({ x, z }),
@@ -225,10 +308,13 @@ export function explore(w: World, p: Point, r = 4) {
       if (
         f &&
         !w.forts[f.id] &&
+        !sovereign(w, f) &&
+        !w.v.some((v) => distance(v, f) < 65) &&
+        !w.buildings.some((b) => b.public && distance(b, f) < 15) &&
         w.land[lot(f)] === undefined &&
         (!w.legacy || Object.values(w.forts).every((t) => distance(f, t) > 72))
       )
-        w.forts[f.id] = f
+        discovered(w, f)
     }
 }
 export function migrate(w: World) {
@@ -251,12 +337,25 @@ export function survey(w: World, i: number, p: Point) {
     id = key(center),
     owner = w.land[id]
   const fort =
+    sovereign(w, p) ??
     Object.values(w.forts).find((t) => lot(t) === id && ['Active', 'Defeated'].includes(t.status)) ??
-    (owner === undefined && !w.legacy ? frontier(mapSeed(w), center.x / SIZE, center.z / SIZE) : null)
+    (owner === undefined &&
+    !w.legacy &&
+    !w.forts['c' + id] &&
+    (!w.domains ||
+      (!w.v.some((v) => distance(v, center) < 90) &&
+        !w.buildings.some((b) => b.public && lot(b) === id) &&
+        level(w, center) > 0.8)) &&
+    !w.v.some((v) => distance(v, center) < 65) &&
+    !w.buildings.some((b) => b.public && distance(b, center) < 15)
+      ? frontier(mapSeed(w), center.x / SIZE, center.z / SIZE)
+      : null)
   const linked = adjacent.some(
     ([x, z]) => w.land[key({ x: center.x + x * SIZE, z: center.z + z * SIZE })] === i,
   )
-  const price = 100 + 25 * Object.values(w.land).filter((v) => v === i).length
+  const held = Object.values(w.land).filter((v) => v === i).length
+  // Larger borders require more land surveying and administration.
+  const price = 100 + 25 * held + 12 * (held - 1) ** 2 + (w.domains ? 12 * Math.max(0, held - 4) ** 2 : 0)
   return { center, id, owner, fort, linked, price }
 }
 export function connected(w: World, i: number) {
@@ -266,7 +365,7 @@ export function connected(w: World, i: number) {
         (b) =>
           b.hp &&
           (b.owner === i || b.public) &&
-          (['Road', 'Bridge'].includes(b.kind) || (b.kind === 'Gate' && b.open)),
+          (['Road', 'Bridge'].includes(b.kind) || (['Gate', 'Drawbridge'].includes(b.kind) && b.open)),
       )
       .map(key),
   )
@@ -292,22 +391,27 @@ export function served(p: Point, roads: Set<string>) {
   return false
 }
 export function stats(w: World, i: number) {
-  let pop = 0,
+  let beds = 0,
     jobs = 0,
     waiting = 0
   for (const b of w.buildings)
     if (b.owner === i) {
       if (b.planned) waiting++
       else if (b.hp) {
-        if (b.kind === 'House') pop += 4 * b.tier
+        if (b.kind === 'House') beds += 4 * b.tier
         if (work.includes(b.kind)) jobs += 2
         if (b.kind === 'Workshop' || b.kind === 'Market') jobs += 3 * b.tier
       }
     }
-  return { pop, jobs, waiting, plots: Object.values(w.land).filter((n) => n === i).length }
+  const pop = (w.v[i].residents ?? beds) + (w.v[i].settlers ?? 0)
+  return { pop, beds, jobs, waiting, plots: Object.values(w.land).filter((n) => n === i).length }
 }
-export function realm(seed: string, labels: string[]): World {
+export function defaultSeat(i: number) {
+  return { x: i % 2 ? 66 : -66, z: i >= 2 ? 132 : 0 }
+}
+export function realm(seed: string, labels: string[], starts: Point[] = []): World {
   const w: World = {
+    domains: {},
     land: {},
     sieges: {},
     frame: 0,
@@ -327,15 +431,15 @@ export function realm(seed: string, labels: string[]): World {
     sound: '',
   }
   labels.forEach((name, i) => {
-    const x = i % 2 ? 66 : -66,
-      z = i >= 2 ? 132 : 0
+    const { x, z } = starts[i] ?? defaultSeat(i)
     w.land[key({ x, z })] = i
     w.v.push({
       x,
       z,
       name,
       stock: stores(),
-      gold: 800,
+      residents: 8,
+      gold: 460,
       wood: 200,
       hero: { x, z: z + 8, hp: 100, carry: '', mounted: false },
       relations: labels.map(() => 'Neutral'),
@@ -353,37 +457,59 @@ export function realm(seed: string, labels: string[]): World {
     for (let t = -12; t <= 12; t += 3) if (t) add('Road', t, 0)
     for (let k = 0; k < 3; k++) recruit(w, i)
   })
-  for (const z of labels.length > 2 ? [0, 132] : [0]) {
-    for (let x = -51; x <= 51; x += 3)
-      w.buildings.push({
-        x,
-        z,
-        kind: Math.abs(x) <= 3 ? 'Bridge' : 'Road',
-        owner: z ? 2 : 0,
-        tier: 3,
-        hp: 100,
-        public: true,
-      })
+  const custom = w.v.some((v, i) => distance(v, defaultSeat(i)) > 0)
+  if (custom) {
+    const used = new Set(w.buildings.map(key))
+    for (const [i, v] of w.v.entries()) {
+      // A public route to the river, with a bridge crossing the main channel.
+      for (let x = Math.min(v.x, -6); x <= Math.max(v.x, 6); x += 3) {
+        const p = { x, z: v.z }
+        if (used.has(key(p))) continue
+        used.add(key(p))
+        w.buildings.push({
+          ...p,
+          kind: level(w, p) < 0.4 ? 'Bridge' : 'Road',
+          owner: w.land[lot(p)] ?? i,
+          public: true,
+          hp: 100,
+          tier: 3,
+        })
+      }
+    }
+  } else {
+    for (const z of labels.length > 2 ? [0, 132] : [0]) {
+      for (let x = -51; x <= 51; x += 3)
+        w.buildings.push({
+          x,
+          z,
+          kind: Math.abs(x) <= 3 ? 'Bridge' : 'Road',
+          owner: z ? 2 : 0,
+          tier: 3,
+          hp: 100,
+          public: true,
+        })
+    }
+    if (labels.length > 2)
+      for (const x of [-66, ...(labels.length === 4 ? [66] : [])])
+        for (let z = 12; z <= 120; z += 3)
+          w.buildings.push({ x, z, kind: 'Road', owner: x < 0 ? 0 : 1, hp: 100, tier: 1, public: true })
   }
-  if (labels.length > 2)
-    for (const x of [-66, ...(labels.length === 4 ? [66] : [])])
-      for (let z = 12; z <= 120; z += 3)
-        w.buildings.push({ x, z, kind: 'Road', owner: x < 0 ? 0 : 1, hp: 100, tier: 1, public: true })
   explore(w, { x: 0, z: 66 }, 13)
+  found(w)
   for (let i = 0; i < w.v.length; i++) populate(w, i)
   return w
 }
-function recruit(w: World, i: number, ranged = false) {
+function recruit(w: World, i: number, role: Troop = 'Guard') {
   const v = w.v[i],
     x = v.x - 2 - (w.units.filter((u) => u.owner === i).length % 5),
     z = v.z + 5
   w.units.push({
     id: ++w.uid,
-    role: ranged ? 'Archer' : 'Guard',
+    role,
     order: 'Patrol',
     x,
     z,
-    hp: ranged ? 62 : 90,
+    hp: troops[role].hp,
     owner: i,
     target: { x, z },
     enemy: -1,
@@ -402,14 +528,27 @@ export function income(w: World, i: number) {
       gold += 14
       wood += 7
     }
+  // A staffed treasury collects a small share of previously lost taxes.
+  if (w.buildings.some((b) => b.kind === 'Treasury' && b.owner === i && b.hp)) gold += Math.ceil(gold * 0.06)
   const { pop, jobs } = stats(w, i)
+  if (w.domains) gold = Math.min(gold, 6 + Math.floor(pop * 0.94))
   const tax = w.v[i].tax ?? 10
   const gate = gates(w, i),
     multiplier = fee(w.v[i]) * (1 - 0.38 * gate.fraction)
-  const upkeep = Math.floor(pop * 0.39) + Math.max(0, w.units.filter((u) => u.owner === i).length - 3)
+  const extraSoldiers = Math.max(0, w.units.filter((u) => u.owner === i).length - 3)
+  const upkeep = Math.floor(pop * 0.39) + extraSoldiers
   const staffed = Math.min(1, (pop + 4) / Math.max(1, jobs))
+  // Keep early revenue intact. As towns grow, a larger share of new taxes stays local.
+  const gross = Math.max(3, Math.round(((gold + Math.min(pop, jobs) / 4 - upkeep) * tax * multiplier) / 10))
+  const taxable = w.domains && gross > 22 ? Math.floor(16 + Math.sqrt(6 * (gross - 16))) : gross
+  const administration = w.domains ? Math.max(0, Object.values(w.land).filter((n) => n === i).length - 2) : 0
+  const payroll = w.domains ? Math.ceil(extraSoldiers / 5) : 0
   return {
-    gold: Math.max(3, Math.round(((gold + Math.min(pop, jobs) / 4 - upkeep) * tax * multiplier) / 10)),
+    gross,
+    administration,
+    payroll,
+    local: gross - taxable,
+    gold: Math.max(3, taxable - administration - payroll),
     wood: Math.max(2, Math.round(wood * (0.55 + 0.45 * staffed))) + output(w, i).timber,
   }
 }
@@ -430,7 +569,7 @@ export function requirements(w: World, b: Building, roads = connected(w, b.owner
             t.hp > 0 &&
             t.owner === b.owner &&
             t.kind === k &&
-            distance(t, b) <= [4.4, 11, 15, 16][i],
+            distance(t, b) <= [4.4, protection.Well, 15, protection.Watchtower][i],
         ),
   )
 }
@@ -496,10 +635,21 @@ function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i]) {
   if (kind === 'Raid') {
     const ally = Object.values(w.forts).some((f) => f.status === 'Active' && f.court.ties[i] === 'Allied')
     // Small early villages need time to establish production and post guards.
-    const power = Math.min(5, 2 + Math.floor(w.time / 420) + Math.floor(stats(w, i).pop / 80))
-    const aid = ally && !gates(w, i).locked ? Math.min(2, power - 1) : 0
+    const m = stats(w, i)
+    const power = Math.max(
+      2,
+      Math.min(
+        18,
+        2 +
+          Math.floor(w.time / 420) +
+          Math.floor(m.pop / 60) +
+          Math.floor((m.plots - 1) / 2) -
+          Math.trunc((v.reputation ?? 0) / 12),
+      ),
+    )
+    const aid = Math.min(power - 1, (ally && !gates(w, i).locked ? 2 : 0) + (v.patron ? 4 : 0))
     const count = power - aid
-    v.stock.raidAfter = w.time + 180
+    v.stock.raidAfter = w.time + 180 + (v.reputation ?? 0) * 1.5
     v.stock.alarm = 'Raid · ' + count + ' incoming' + (aid ? ' · allies stopped ' + aid : '')
     for (let k = 0; k < count; k++)
       w.units.push({
@@ -525,6 +675,8 @@ function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i]) {
   )
 }
 function damageFort(w: World, f: Fort, i: number, n: number) {
+  // The keep is protected until the field garrison and reserves are broken.
+  if (f.crown && defenders(f) > 0) return
   f.hp = Math.max(0, f.hp - n)
   if (!f.hp) {
     f.owner = i
@@ -562,6 +714,59 @@ export function act(w: World, i: number, c: Command) {
   const b = w.buildings.find((b) => distance(b, p) < 0.1)
   const f = Object.hasOwn(w.forts, k) ? w.forts[k] : undefined
   switch (c.type) {
+    case 'pledge':
+      if (f && known(w, i, f)) pledge(w, i, f, j === 1)
+      break
+    case 'scout':
+      dispatch(w, i, f ?? p, f)
+      break
+    case 'train': {
+      const rank = v.scout ?? 1
+      if (rank < 3 && v.gold >= rank * 100) {
+        v.gold -= rank * 100
+        v.scout = rank + 1
+        notify(w, 'Scout trained to rank ' + v.scout)
+      }
+      break
+    }
+    case 'asylum':
+      asylum(w, i, j)
+      break
+    case 'heading':
+      if (b?.owner === i && b.kind === 'Harbor' && b.hp) {
+        b.north = !b.north
+        for (const ship of b.fleet ?? []) {
+          ship.index = 0
+          ship.back = false
+        }
+        notify(w, b.north ? 'Fleet sailing north' : 'Fleet sailing south')
+      }
+      break
+    case 'launch':
+      if (b) launch(w, i, b, j === 1, k)
+      break
+    case 'barracks':
+      if (
+        b?.owner === i &&
+        b.kind === 'Barracks' &&
+        b.hp &&
+        b.tier < 3 &&
+        v.gold >= 100 * b.tier &&
+        v.stock.stone >= 6 * b.tier
+      ) {
+        v.gold -= 100 * b.tier
+        v.stock.stone -= 6 * b.tier
+        b.tier++
+        notify(w, 'Barracks expanded · tier ' + b.tier, 'build')
+      }
+      break
+    case 'repairAll': {
+      const list = damageList(w, i).slice(0, Math.floor(v.wood / 5))
+      for (const t of list) t.hp = 100
+      v.wood -= list.length * 5
+      notify(w, 'Repaired ' + list.length + ' sites · ' + list.length * 5 + ' timber', 'build')
+      break
+    }
     case 'explore':
       explore(w, p)
       break
@@ -577,18 +782,46 @@ export function act(w: World, i: number, c: Command) {
       break
     case 'move':
       if (distance(h, p) <= 5 && !sweep(w, h, p, 0.24)) {
+        const realm = sovereign(w, p)
+        if (realm && !known(w, i, realm)) {
+          realm.court.ties[i] = 'Neutral'
+          notify(w, 'You crossed into ' + realm.name)
+        }
+        for (const t of nearbyForts(w, p))
+          if (distance(t, p) < 16 && !known(w, i, t)) {
+            t.court.ties[i] = 'Neutral'
+            notify(w, 'Discovered ' + t.name + ' · send a scout for details')
+          }
         h.x = p.x
         h.z = p.z
       }
       break
+    case 'restitution':
+      answerDemand(w, i, j === 1)
+      break
+    case 'sneak':
+      if (h.mounted) return notify(w, 'Dismount to sneak')
+      h.sneak = !h.sneak
+      break
     case 'mount':
+      if (h.pursuit) return notify(w, 'Escape on foot before mounting')
+      h.sneak = false
       h.mounted = !h.mounted
       break
     case 'buy': {
       explore(w, p)
       const t = survey(w, i, p)
+      if (t.fort && !known(w, i, t.fort)) return notify(w, 'Scouts needed · this border is occupied', '')
       if (t.fort || t.owner !== undefined) return notify(w, 'Occupied land must be conquered', '')
       if (!t.linked) return notify(w, 'Buy land sharing a border with your village', '')
+      if (w.domains) {
+        const a = administration(w, i)
+        if (a.reason) return notify(w, a.reason, '')
+        if (v.gold >= t.price) {
+          v.wood -= a.timber
+          v.stock.stone -= a.stone
+        }
+      }
       if (v.gold < t.price) return notify(w, 'More gold needed', '')
       v.gold -= t.price
       w.land[t.id] = i
@@ -605,12 +838,13 @@ export function act(w: World, i: number, c: Command) {
       break
     }
     case 'gate':
-      if (b?.kind === 'Gate' && b.owner === i && b.hp) {
+      if (b && ['Gate', 'Drawbridge'].includes(b.kind) && b.owner === i && b.hp) {
         if (b.open) {
           if (w.v.some((v) => covers(b, v.hero, 0.33))) return notify(w, 'A hero is in the passage', '')
           // Clear foot traffic onto the nearer side before dropping the gate.
           for (const t of [...w.units, ...w.citizens])
             if (covers(b, t, 0.33)) {
+              if (b.kind === 'Drawbridge') return notify(w, 'Clear the crossing first', '')
               const axis = b.turn ? 'x' : 'z'
               const sign = t[axis] < b[axis] ? -1 : 1
               for (const side of [sign, -sign]) {
@@ -623,11 +857,21 @@ export function act(w: World, i: number, c: Command) {
             }
         }
         b.open = !b.open
-        notify(w, b.open ? 'Gate open · merchants admitted' : 'Gate shut · trade restricted', 'build')
+        notify(
+          w,
+          b.kind === 'Drawbridge'
+            ? b.open
+              ? 'Bridge lowered'
+              : 'Bridge raised'
+            : b.open
+              ? 'Gate open · merchants admitted'
+              : 'Gate shut · trade restricted',
+          'build',
+        )
       }
       break
     case 'envoy':
-      if (f) negotiate(w, i, f, j)
+      if (f && (!w.domains || known(w, i, f))) negotiate(w, i, f, j)
       break
     case 'convoy':
       if (w.v[j] && i !== j && v.relations[j] === 'Allied' && (goods.includes(k as any) || !k)) {
@@ -650,9 +894,9 @@ export function act(w: World, i: number, c: Command) {
       }
       break
     case 'rotate':
-      if (b && b.owner === i && wall(b) && !b.corner) {
+      if (b && b.owner === i && (wall(b) || ['Ditch', 'Drawbridge'].includes(b.kind)) && !b.corner) {
         b.turn = !b.turn
-        notify(w, 'Wall rotated', 'build')
+        notify(w, b.kind + ' rotated', 'build')
       }
       break
     case 'build': {
@@ -665,25 +909,29 @@ export function act(w: World, i: number, c: Command) {
         w.buildings = w.buildings.flatMap((t): Building[] =>
           !ids.has(key(t))
             ? [t]
-            : t.kind === 'Gate' && t.paved
-              ? [{ x: t.x, z: t.z, owner: i, kind: 'Road', tier: 1, hp: 100 }]
-              : [],
+            : t.kind === 'Drawbridge'
+              ? [{ x: t.x, z: t.z, owner: i, kind: 'Moat', tier: 1, hp: 100 }]
+              : t.kind === 'Gate' && t.paved
+                ? [{ x: t.x, z: t.z, owner: i, kind: 'Road', tier: 1, hp: 100 }]
+                : [],
         )
       } else {
-        if (k === 'Gate' && b) w.buildings = w.buildings.filter((t) => t !== b)
+        if (['Gate', 'Drawbridge'].includes(k) && b) w.buildings = w.buildings.filter((t) => t !== b)
         for (const pos of plan.cells)
           w.buildings.push({
             ...pos,
-            kind: k as Kind,
+            kind: pos.kind ?? (k as Kind),
             hp: 100,
             tier: 1,
             owner: i,
             turn: pos.turn ?? plan.turn,
-            ...(k === 'Gate' ? { open: true, paved: b?.kind === 'Road' } : {}),
-            planned: zones.includes(k),
+            ...(pos.kind === 'Gate' ? { open: true } : {}),
+            ...(['Gate', 'Drawbridge'].includes(k) ? { open: true, paved: b?.kind === 'Road' } : {}),
+            planned: zones.includes(k) || k === 'District',
           })
       }
-      if (['Remove', 'Gate', 'Wall'].includes(k)) joinWalls(w)
+      tiles.delete(w)
+      if (['Remove', 'Gate', 'Wall'].includes(k) || Object.hasOwn(layouts, k)) joinWalls(w)
       notify(
         w,
         k === 'Remove'
@@ -703,14 +951,19 @@ export function act(w: World, i: number, c: Command) {
       }
       break
     case 'recruit': {
-      const cost = (k === 'Archer' ? 60 : 40) - (v.stock.arms ? 15 : 0)
-      if (w.units.filter((u) => u.owner === i).length >= 48)
-        return notify(w, 'Company full · 48 soldiers', '')
+      const role = (k || 'Guard') as Troop
+      if (!Object.hasOwn(troops, role)) return
+      const { cap, tier } = army(w, i),
+        unit = troops[role]
+      const cost = unit.price - (v.stock.arms ? 15 : 0)
+      if (tier < unit.tier) return notify(w, 'Upgrade your barracks', '')
+      if (w.units.filter((u) => u.owner === i).length >= cap)
+        return notify(w, 'Company full · build barracks', '')
       if (v.gold >= cost) {
         if (v.stock.arms) v.stock.arms--
-        recruit(w, i, k === 'Archer')
+        recruit(w, i, role)
         v.gold -= cost
-        notify(w, k === 'Archer' ? 'Archer recruited' : 'Militia recruited')
+        notify(w, role + ' recruited')
       }
       break
     }
@@ -727,6 +980,7 @@ export function act(w: World, i: number, c: Command) {
     case 'march':
       {
         const dest = Object.values(w.forts).find((f) => f.status === 'Active' && distance(f, p) < 0.5)
+        if (dest && !known(w, i, dest)) return notify(w, 'Scout the court before marching', '')
         if (dest && !w.units.some((u) => u.owner === i))
           return notify(w, 'Recruit soldiers before marching', '')
         if (dest && !enemies(dest, i)) {
@@ -737,7 +991,10 @@ export function act(w: World, i: number, c: Command) {
         for (const u of w.units)
           if (u.owner === i) {
             u.order = k === 'Hold' ? 'Hold' : 'March'
-            u.target = { x: p.x + ((rank % 5) - 2) * 0.89, z: p.z + Math.floor(rank / 5) * 0.87 }
+            // The rear of a large assault could previously stop an entire district
+            // away from the keep. Feed successive ranks toward the same objective.
+            const row = Math.floor(rank / 5)
+            u.target = { x: p.x + ((rank % 5) - 2) * 0.89, z: p.z + (dest ? row % 5 : row) * 0.87 }
             rank++
           }
       }
@@ -746,8 +1003,16 @@ export function act(w: World, i: number, c: Command) {
     case 'fate':
       if (f?.owner === i && f.status === 'Defeated') {
         f.status = j === 1 ? 'Annexed' : 'Ruins'
+        // A surrendered realm becomes a tributary. Razing relinquishes its outlying land.
+        if (f.crown) {
+          if (j === 1) for (const id of f.crown.plots) w.land[id] = i
+          release(w, f)
+          tiles.delete(w)
+        }
         w.land[lot(f)] = i
+        renown(v, j === 1 ? 3 : -14)
         if (j !== 1) {
+          collapse(w, f, false)
           v.gold += 450
           v.wood += 120
         }
@@ -774,7 +1039,23 @@ export function act(w: World, i: number, c: Command) {
     case 'interact': {
       const fire = w.events.find((e) => e.kind === 'Wildfire' && distance(e, h) < 5)
       const bridge = w.buildings.find((b) => b.kind === 'Bridge' && b.hp < 100 && distance(b, h) < 5)
-      const victim = w.v.findIndex((a, j) => hostile(w, i, j) && distance(a, h) < 5)
+      const target = (j: number) => !!w.v[j] && j !== i && (h.sneak || hostile(w, i, j))
+      const victim = w.v.findIndex((a, j) => target(j) && distance(a, h) < 5)
+      const vault = w.buildings
+        .filter(
+          (t) =>
+            t.hp &&
+            !t.planned &&
+            target(t.owner) &&
+            ['Treasury', 'Storehouse'].includes(t.kind) &&
+            distance(t, h) < 4,
+        )
+        .sort((a, b) => distance(a, h) - distance(b, h))[0]
+      const court = nearbyForts(w, h).find(
+        (t) => (h.sneak || enemies(t, i)) && courtStores(t).some((b) => distance(b, h) < 3.6),
+      )
+      if (!h.carry && (court || vault || victim >= 0) && (v.demand || v.reprisal))
+        return notify(w, 'Resolve the last theft first')
       if (fire && h.carry === 'Water') {
         w.events = w.events.filter((e) => e !== fire)
         h.carry = ''
@@ -783,15 +1064,38 @@ export function act(w: World, i: number, c: Command) {
         bridge.hp = 100
         notify(w, 'Bridge repaired', 'build')
       } else if (h.carry.startsWith('Gold') && distance(v, h) < 5) {
+        delete h.pursuit
         v.gold += Number(h.carry.split(' ')[1])
         h.carry = ''
         notify(w, 'Chest delivered', 'gold')
+      } else if (h.carry && h.carry !== 'Water' && distance(v, h) < 5) {
+        delete h.pursuit
+        const [g, amt] = h.carry.split(' ')
+        if (g === 'timber') v.wood += Number(amt)
+        else if (goods.includes(g as Good)) v.stock[g as Exclude<Good, 'timber'>] += Number(amt)
+        h.carry = ''
+        notify(w, 'Supplies delivered', 'gold')
+      } else if (court && !h.carry) {
+        const treasury = distance(courtStores(court)[0], h) < 3.6
+        const c = court.court
+        const n = treasury ? Math.min(120, c.wealth) : Math.min(40, c.grain ?? 0)
+        if (!n) return notify(w, 'These stores are empty', '')
+        if (treasury) c.wealth -= n
+        else c.grain = (c.grain ?? 0) - n
+        h.carry = (treasury ? 'Gold ' : 'food ') + n
+        take(w, i, court)
+      } else if (vault && !h.carry) {
+        h.carry = loot(w, vault, 120)
+        if (h.carry) take(w, i, vault.owner)
+        else notify(w, 'Empty vault', '')
       } else if (victim >= 0 && !h.carry) {
+        if (vaults(w, victim, 'Treasury').length) return notify(w, 'Find the treasury', '')
         const t = w.v[victim],
           loot = Math.min(t.gold, 120)
+        if (!loot) return notify(w, 'Empty keep')
         t.gold -= loot
-        h.carry = 'Gold ' + (loot + (victim === threat(w) ? 150 : 0))
-        notify(w, 'Return the chest to your keep', 'gold')
+        h.carry = 'Gold ' + (loot + (hostile(w, i, victim) && victim === threat(w) ? 150 : 0))
+        take(w, i, victim, loot)
       } else if (h.carry === 'Water') {
         h.carry = ''
         notify(w, 'Bucket set down', '')
@@ -820,6 +1124,10 @@ export function step(w: World) {
     trigger(w, event.i, event.kind)
   }
   councils(w)
+  frontierTick(w)
+  politics(w, (f, alive) => collapse(w, f, alive))
+  for (const [i] of w.v.entries()) settlers(w, i)
+  sail(w)
   w.events = w.events.filter((e) => e.kind !== 'Wildfire' || !protectedBy(w, e, e.owner, 'Well'))
   for (const e of [...w.events])
     if (e.kind === 'Wildfire') {
@@ -880,8 +1188,17 @@ export function step(w: World) {
       v.gold += gain.gold
       v.wood += gain.wood
     }
+    theftTick(w, i)
     if (v.hero.hp <= 0) {
-      Object.assign(v.hero, { x: v.x, z: v.z + 8, hp: 100, carry: '', block: false, energy: 100 })
+      Object.assign(v.hero, {
+        x: v.x,
+        z: v.z + 8,
+        hp: 100,
+        carry: '',
+        sneak: false,
+        block: false,
+        energy: 100,
+      })
       notify(w, v.name + ' hero returns to the keep')
     }
     if (distance(v.hero, v) < 6) v.hero.hp = Math.min(100, v.hero.hp + 4)
@@ -889,37 +1206,54 @@ export function step(w: World) {
 }
 
 export const milestones = [
-  { pop: 20, name: 'Village', gold: 80 },
-  { pop: 50, name: 'Town', gold: 150 },
-  { pop: 120, name: 'Borough', gold: 300 },
-  { pop: 280, name: 'City', gold: 600 },
-  { pop: 600, name: 'Capital', gold: 1200 },
+  { pop: 30, name: 'Hamlet', gold: 80 },
+  { pop: 80, name: 'Village', gold: 150 },
+  { pop: 200, name: 'Town', gold: 300 },
+  { pop: 500, name: 'City', gold: 600 },
+  { pop: 1500, name: 'Kingdom', gold: 1200 },
+  { pop: 5000, name: 'Empire', gold: 3200 },
 ]
 export const zones = ['House', 'Market', 'Workshop']
-export function preview(w: World, i: number, tool: string, a: Point, b = a, vertical = false) {
-  const cells: (Point & { turn?: boolean })[] = [],
+export function preview(
+  w: World,
+  i: number,
+  tool: string,
+  a: Point,
+  b = a,
+  vertical = false,
+  occupied?: Map<string, Building>,
+) {
+  if (Object.hasOwn(layouts, tool)) return blueprint(w, i, tool as keyof typeof layouts, a, vertical)
+  const cells: Site[] = [],
     v = w.v[i]
   const dx = b.x - a.x,
     dz = b.z - a.z
-  const turn = tool === 'Wall' && (dx || dz) ? Math.abs(dz) > Math.abs(dx) : vertical
+  const linear = ['Wall', 'Ditch', 'Moat', 'Canal'].includes(tool)
+  const turn = linear && (dx || dz) ? Math.abs(dz) > Math.abs(dx) : vertical
   const result = { cells, turn, gold: 0, wood: 0, reason: '' }
   if (
-    (!Object.hasOwn(prices, tool) && tool !== 'Remove') ||
+    (!Object.hasOwn(prices, tool) && tool !== 'Remove' && tool !== 'District') ||
     [a.x, a.z, b.x, b.z].some((n) => snap(n) !== n) ||
     Math.max(Math.abs(dx), Math.abs(dz)) > 90
   )
     return { ...result, reason: 'Choose a shorter stretch' }
-  const area = zones.includes(tool),
-    line = tool === 'Road' || tool === 'Wall' || tool === 'Ditch' || tool === 'Bridge' || tool === 'Remove'
+  const area = zones.includes(tool) || tool === 'District',
+    line =
+      linear ||
+      tool === 'Road' ||
+      tool === 'Wall' ||
+      tool === 'Ditch' ||
+      tool === 'Bridge' ||
+      tool === 'Remove'
   const across = tool === 'Wall' ? !turn : Math.abs(dx) >= Math.abs(dz)
-  const bend = tool === 'Wall' && dx !== 0 && dz !== 0
+  const bend = linear && dx !== 0 && dz !== 0
   const width = bend || area || (line && across) ? Math.abs(dx) / 3 : 0,
     height = bend || area || (line && !across) ? Math.abs(dz) / 3 : 0
-  const existing = new Map(w.buildings.map((t) => [key(t), t]))
+  const existing = occupied ?? new Map(w.buildings.map((t) => [key(t), t]))
   for (let x = 0; x <= width; x++)
     for (let z = 0; z <= height; z++) {
       if (bend && (across ? z !== 0 && x !== width : x !== 0 && z !== height)) continue
-      const p = {
+      const p: Site = {
         x: a.x + x * 3 * Math.sign(dx),
         z: a.z + z * 3 * Math.sign(dz),
         ...(bend ? { turn: across ? z > 0 : x === 0 } : {}),
@@ -928,17 +1262,27 @@ export function preview(w: World, i: number, tool: string, a: Point, b = a, vert
       let why = ''
       if (w.land[lot(p)] !== i) why = 'Outside your land · open Land to expand'
       else if (tool === 'Remove') {
-        if (!old || old.owner !== i || old.public || old.kind === 'Keep')
+        if (
+          !old ||
+          (old.owner !== i && !old.public) ||
+          (old.public && old.kind !== 'Road') ||
+          old.kind === 'Keep'
+        )
           why = 'Select your own structure or zone'
       } else if (
         tool === 'Gate' &&
         old &&
-        old.owner === i &&
-        !old.public &&
+        (old.owner === i || old.public) &&
         ['Road', 'Wall'].includes(old.kind)
       ) {
         if (old.corner) why = 'Choose a straight wall segment'
         if (old.kind === 'Wall') result.turn = !!old.turn
+        if (old.public && old.kind === 'Road') {
+          const roadAlongX = [-3, 3].some((dx) => existing.get(key({ x: p.x + dx, z: p.z }))?.kind === 'Road')
+          result.turn = roadAlongX !== vertical
+        }
+      } else if (tool === 'Drawbridge') {
+        if (old?.kind !== 'Moat' || old.owner !== i) why = 'Place on a moat square'
       } else if (old) {
         if (
           (old.kind === tool || (tool === 'Wall' && old.kind === 'Gate')) &&
@@ -958,13 +1302,27 @@ export function preview(w: World, i: number, tool: string, a: Point, b = a, vert
         )
       )
         why = 'Slope too steep'
+      if (
+        !why &&
+        tool === 'Harbor' &&
+        !adjacent.some(([x, z]) => {
+          const q = { x: p.x + 3 * x, z: p.z + 3 * z }
+          return w.land[lot(q)] === i && (level(w, q) < 0.4 || existing.get(key(q))?.kind === 'Canal')
+        })
+      )
+        why = 'Choose land beside your water or canal'
+      if (!why && tool === 'District')
+        p.kind = (['House', 'Market', 'House', 'Workshop'] as Kind[])[cells.length % 4]
       if (why && area && (width || height)) continue
       cells.push(p)
       if (why) result.reason = why
     }
   const cost = tool === 'Remove' ? 0 : prices[tool as keyof typeof prices]
-  result.gold = cells.length * cost
-  result.wood = cells.length * Math.ceil(cost / 4)
+  for (const t of cells) {
+    const n = t.kind ? prices[t.kind as keyof typeof prices] : cost
+    result.gold += n
+    result.wood += Math.ceil(n / 4)
+  }
   if (!cells.length) result.reason = 'No open squares here'
   else if (!result.reason && (result.gold > v.gold || result.wood > v.wood))
     result.reason = 'Insufficient gold or timber'
@@ -1055,6 +1413,7 @@ function conquest(w: World) {
 }
 
 export function footprint(b: Building): [number, number] {
+  if (['Moat', 'Drawbridge', 'Canal'].includes(b.kind)) return [1.5, 1.5]
   if (b.corner) return [1.48, 1.48]
   if (wall(b)) return b.turn ? [0.26, 1.5] : [1.5, 0.26]
   if (b.kind === 'Keep') return [2.15, 2.1]
@@ -1065,7 +1424,7 @@ export const solid = (b: Building) =>
   !!b.hp &&
   !b.planned &&
   !['Road', 'Bridge', 'Farm', 'Ditch'].includes(b.kind) &&
-  !(b.kind === 'Gate' && b.open)
+  !(['Gate', 'Drawbridge'].includes(b.kind) && b.open)
 export function covers(b: Building, p: Point, r = 0.06) {
   const [x, z] = footprint(b)
   return Math.abs(b.x - p.x) < x + r && Math.abs(b.z - p.z) < z + r
@@ -1081,8 +1440,21 @@ function nearbyForts(w: World, p: Point) {
   }
   return w.legacy ? Object.values(w.forts) : t.sites.get(lot(p)) || []
 }
+export function courtStores(f: Fort): Building[] {
+  if (f.status !== 'Active') return []
+  return (['Treasury', 'Storehouse'] as const).map((kind, n) => ({
+    x: f.x + (n ? 6 : -6),
+    z: f.z + (n ? -3 : 3),
+    kind,
+    owner: -1,
+    scenery: true,
+    hp: 100,
+    tier: 1,
+  }))
+}
 export function cottages(f: Fort): Building[] {
   if (f.status !== 'Active') return []
+  if (f.crown && f.crown.rank >= 2) return districts(f, courtStores(f))
   const offsets = [
     [-6, -6],
     [6, 6],
@@ -1093,16 +1465,37 @@ export function cottages(f: Fort): Building[] {
     [3, -9],
     [-3, 9],
     [9, 3],
+    [-9, -3],
+    [3, 9],
+    [-3, -9],
+    [-12, 6],
+    [12, -6],
+    [6, 12],
+    [-6, -12],
+    [12, 6],
+    [-12, -6],
+    [-6, 12],
+    [6, -12],
+    [12, 12],
+    [-12, -12],
+    [-12, 12],
+    [12, -12],
   ]
-  return offsets.slice(0, Math.floor(f.court.pop / 18)).map(([x, z]) => ({
-    kind: 'House',
-    x: f.x + x,
-    z: f.z + z,
-    owner: -1,
-    scenery: true,
-    tier: f.max > 200 ? 2 : 1,
-    hp: 100,
-  }))
+  return offsets
+    .slice(0, Math.floor(f.court.pop / 9))
+    .map(
+      ([x, z]) =>
+        ({
+          kind: 'House',
+          x: f.x + x,
+          z: f.z + z,
+          owner: -1,
+          scenery: true,
+          tier: f.max > 200 ? 2 : 1,
+          hp: 100,
+        }) as Building,
+    )
+    .concat(courtStores(f))
 }
 const tiles = new WeakMap<World, { list: Building[]; count: number; map: MapGrid; epoch: number }>()
 function index(w: World) {
@@ -1136,6 +1529,7 @@ function obstacle(w: World, p: Point, r: number, from?: Point, a?: Point, b?: Po
       const t = g.get(x + ',' + z)
       if (
         t &&
+        !(r === 0.06 && ['Moat', 'Canal'].includes(t.kind)) &&
         t !== a &&
         t !== b &&
         blocked(t, p, r) &&
@@ -1154,6 +1548,7 @@ function sweep(w: World, a: Point, b: Point, r: number) {
 }
 export function surface(w: World, p: Point) {
   const under = index(w).get(snap(p.x) + ',' + snap(p.z))
+  if (under?.kind === 'Drawbridge' && under.open && under.hp) return level(w, p) + 0.16
   if (under?.kind === 'Bridge' && under.hp) return 1.12
   if (w.events.some((e) => e.kind === 'Flood' && Math.abs(p.x - e.x) < 11.5 && Math.abs(p.z - e.z) < 24))
     return 1.24
@@ -1171,22 +1566,47 @@ function harm(w: World, v: Village, n: number) {
   h.hp = Math.max(0, h.hp - n)
 }
 function hitUnit(w: World, u: Unit, n: number) {
+  if (u.hp > 0 && u.hp <= n && u.post) {
+    const c = w.forts[u.post]?.crown
+    if (c) c.losses++
+  }
   u.hp -= n
   u.hit = w.frame
 }
-function shoot(w: World, i: number, a: Point, dir: Point, power: number, range: number) {
+function shoot(
+  w: World,
+  i: number,
+  a: Point,
+  dir: Point,
+  power: number,
+  range: number,
+  hero = false,
+  siege = false,
+) {
   const d = Math.hypot(dir.x, dir.z) || 1
-  w.bolts.push({ x: a.x, z: a.z, dx: dir.x / d, dz: dir.z / d, power, range, owner: i })
+  w.bolts.push({
+    id: ++w.uid,
+    hero,
+    siege,
+    x: a.x,
+    z: a.z,
+    dx: dir.x / d,
+    dz: dir.z / d,
+    power,
+    range,
+    owner: i,
+  })
 }
 function heroStrike(w: World, i: number, dir: Point, ranged: boolean) {
   const h = w.v[i].hero
   const cost = ranged ? 16 : 12
   if ((h.ready ?? 0) > w.frame || h.block || h.carry) return
   if ((h.energy ?? 100) < cost) return notify(w, 'Recover stamina', '')
+  h.sneak = false
   h.energy = (h.energy ?? 100) - cost
   h.ready = w.frame + (ranged ? 5 : 2)
   if (ranged) {
-    shoot(w, i, h, dir, 42, 30)
+    shoot(w, i, h, dir, 42, 30, true)
     return notify(w, 'Bolt loosed', 'clash')
   }
   const targets: { d: number; hit: () => void }[] = []
@@ -1198,7 +1618,7 @@ function heroStrike(w: World, i: number, dir: Point, ranged: boolean) {
   for (const u of w.units) if (u.hp > 0 && isFoe(w, i, u)) check(u, 0.5, () => hitUnit(w, u, 36))
   for (const v of w.v) if (hostile(w, i, w.v.indexOf(v))) check(v.hero, 0.4, () => harm(w, v, 26))
   for (const b of w.buildings)
-    if (solid(b) && hostile(w, i, b.owner))
+    if (solid(b) && !['Moat', 'Canal'].includes(b.kind) && hostile(w, i, b.owner))
       check(b, b.kind === 'Keep' ? 2 : 1, () => (b.hp = Math.max(0, b.hp - 19)))
   for (const f of Object.values(w.forts)) if (enemies(f, i)) check(f, 3.5, () => damageFort(w, f, i, 22))
   notify(w, targets.length ? 'Strike landed' : 'Sword swing', 'clash')
@@ -1217,7 +1637,10 @@ function projectiles(w: World) {
           wall.hp = Math.max(
             0,
             wall.hp -
-              Math.ceil(b.power * (wall.tier === 2 && ['Wall', 'Gate'].includes(wall.kind) ? 0.18 : 0.35)),
+              Math.ceil(
+                b.power *
+                  (b.siege ? 1.5 : wall.tier === 2 && ['Wall', 'Gate'].includes(wall.kind) ? 0.18 : 0.35),
+              ),
           )
         return false
       }
@@ -1233,7 +1656,7 @@ function projectiles(w: World) {
       }
       const fort = Object.values(w.forts).find((f) => f.status === 'Active' && distance(b, f) < 3.8)
       if (fort) {
-        if (enemies(fort, i)) damageFort(w, fort, i, Math.ceil(b.power * 0.46))
+        if (enemies(fort, i)) damageFort(w, fort, i, Math.ceil(b.power * (b.siege ? 1.65 : 0.46)))
         return false
       }
       if (b.range <= 0) return false
@@ -1265,7 +1688,7 @@ function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number)
       const slope = Math.abs(level(w, p) - level(w, current))
       const block = b && solid(b)
       const cost = block
-        ? !b.scenery && hostile(w, owner, b.owner)
+        ? !['Moat', 'Canal'].includes(b.kind) && !b.scenery && hostile(w, owner, b.owner)
           ? 5
           : 60
         : b?.hp && (b.kind === 'Road' || b.kind === 'Bridge')
@@ -1348,7 +1771,7 @@ function civilianLife(w: World, grid: MapGrid, c: Citizen) {
   const threat = w.units.find((t) => isFoe(w, c.owner, t) && distance(c, t) < 7)
   if (w.events.some((e) => e.kind === 'Storm' && e.owner === c.owner)) {
     const nearest = w.buildings.find(
-      (b) => b.kind === 'Shelter' && b.owner === c.owner && b.hp && distance(c, b) <= 14,
+      (b) => b.kind === 'Shelter' && b.owner === c.owner && b.hp && distance(c, b) <= protection.Shelter,
     )
     if (nearest) {
       c.dest = { x: nearest.x, z: nearest.z + 1.65 }
@@ -1397,20 +1820,27 @@ function civilianLife(w: World, grid: MapGrid, c: Citizen) {
   }
 }
 export function defenders(f: Fort) {
-  return Math.ceil(f.max / 67) + Math.min(2, Math.floor(Math.max(0, f.court.pop - 95) / 45))
+  if (f.crown) return Math.max(0, f.crown.army - f.crown.losses)
+  return Math.min(16, Math.ceil(f.max / 61) + Math.floor(f.court.pop / 55))
 }
 function reinforcements(w: World) {
   for (const f of Object.values(w.forts)) {
-    if (
-      f.status !== 'Active' ||
-      (!w.units.some((u) => u.owner >= 0 && distance(u, f) < 22) &&
-        !w.v.some((v) => distance(v.hero, f) < 22))
-    )
+    if (f.status !== 'Active') continue
+    const besieged =
+      w.units.some((u) => enemies(f, u.owner) && distance(u, f) < 30) ||
+      w.v.some((v, i) => enemies(f, i) && !v.hero.sneak && distance(v.hero, f) < 30)
+    if (!besieged) {
+      if (f.mustered && (f.quiet = (f.quiet ?? 0) + 1) >= 90) {
+        f.mustered = false
+        w.units = w.units.filter((u) => u.post !== f.id)
+      }
       continue
-    if (!w.v.some((_, i) => enemies(f, i))) continue
-    if (f.mustered || w.units.some((u) => u.post === f.id)) continue
+    }
+    f.quiet = 0
+    const deployed = w.units.filter((u) => u.post === f.id && u.hp > 0).length
+    if (f.mustered && (!f.crown || w.time % 6 || deployed >= 8)) continue
     f.mustered = true
-    for (let n = 0; n < defenders(f); n++) {
+    for (let n = deployed; n < Math.min(18, defenders(f)); n++) {
       const x = f.x + Math.cos(n * 2) * 5,
         z = f.z + Math.sin(n * 2) * 5
       w.units.push({
@@ -1418,7 +1848,7 @@ function reinforcements(w: World) {
         post: f.id,
         role: 'Sentry',
         owner: -1,
-        hp: 44,
+        hp: 65 + Math.min(75, Math.floor(f.max / 12)),
         enemy: -1,
         x,
         z,
@@ -1443,7 +1873,9 @@ function motion(w: World, second: boolean) {
     u.id ??= ++w.uid
     const i = u.owner,
       base = w.v[i],
-      arch = u.role === 'Archer',
+      spec = troops[u.role as Troop] ?? troops.Guard,
+      arch = !!spec.range,
+      siege = spec.tier >= 2,
       fort = u.post ? w.forts[u.post] : null
     const friendly = i >= 0
     const fights = (j: number) => (friendly ? hostile(w, i, j) : isFoe(w, j, u))
@@ -1451,31 +1883,29 @@ function motion(w: World, second: boolean) {
       (t) =>
         t.hp > 0 &&
         (friendly ? isFoe(w, i, t) : t.owner >= 0 && fights(t.owner)) &&
-        distance(t, u) < (arch ? 15 : 9),
+        distance(t, u) < (arch ? spec.range : 9),
     )
     const enemy = foes.sort((a, b) => distance(a, u) - distance(b, u))[0]
-    const victim = w.v.find((v, j) => fights(j) && distance(u, v.hero) < 7)
+    const victim = w.v.find((v, j) => fights(j) && distance(u, v.hero) < (v.hero.sneak ? 2 : 7))
     const strong = friendly
-      ? active.find((f) => enemies(f, i) && distance(f, u) < (arch ? 14 : 6.3))
+      ? active.find(
+          (f) => (!f.crown || !defenders(f)) && enemies(f, i) && distance(f, u) < (arch ? spec.range : 6.3),
+        )
       : undefined
     const home = base ? { x: base.x, z: base.z + 4 } : u.target
-    if (friendly && distance(u, home) < 8 && second) u.hp = Math.min(arch ? 62 : 90, u.hp + 6)
+    if (friendly && distance(u, home) < 8 && second) u.hp = Math.min(spec.hp, u.hp + 6)
     if (friendly && u.hp <= 13 && u.order !== 'Hold') u.order = 'Withdraw'
     if (u.order === 'Withdraw' && u.hp >= 55) u.order = 'Patrol'
     let aim: Point = u.target,
-      pace = 4.6
+      pace = spec.speed
     const ready = w.frame >= (u.cooldown || 0)
     const strike = (b: Building) => {
       u.state = 'Breach'
       if (!ready) return
-      b.hp = Math.max(0, b.hp - (wall(b) ? (b.tier === 2 ? 4 : 8) : 13))
+      if (['Moat', 'Canal'].includes(b.kind)) return
+      if (['Keep', 'Treasury', 'Storehouse'].includes(b.kind)) loot(w, b, 18, base ? i : undefined)
+      b.hp = Math.max(0, b.hp - (siege ? spec.power : wall(b) ? (b.tier === 2 ? 4 : 8) : 13))
       u.cooldown = w.frame + 5
-      if (b.kind === 'Keep') {
-        const t = w.v[b.owner],
-          n = Math.min(t.gold, 12)
-        t.gold -= n
-        if (base) base.gold += n
-      }
     }
     if (u.order === 'Withdraw') {
       aim = home
@@ -1486,14 +1916,15 @@ function motion(w: World, second: boolean) {
     } else if (enemy || victim) {
       aim = enemy || victim!.hero
       const d = distance(aim, u)
-      if (d < (arch ? 15 : 1.95) && sight(w, u, aim)) {
+      if (d < (arch ? spec.range : u.role === 'Pikeman' ? 2.8 : 1.95) && sight(w, u, aim)) {
         u.state = 'Fight'
         u.facing = Math.atan2(aim.x - u.x, aim.z - u.z)
         if (ready) {
-          if (arch) shoot(w, i, u, { x: aim.x - u.x, z: aim.z - u.z }, 22, 17)
-          else if (enemy) hitUnit(w, enemy, friendly ? 18 : 11)
+          if (arch)
+            shoot(w, i, u, { x: aim.x - u.x, z: aim.z - u.z }, spec.power, spec.range + 2, false, siege)
+          else if (enemy) hitUnit(w, enemy, friendly ? spec.power : fort ? 17 : 13)
           else harm(w, victim!, 12)
-          u.cooldown = w.frame + (arch ? 7 : 5)
+          u.cooldown = w.frame + spec.delay
         }
         continue
       }
@@ -1501,9 +1932,19 @@ function motion(w: World, second: boolean) {
     } else if (strong && sight(w, u, strong)) {
       u.state = 'Siege'
       if (ready) {
-        if (arch) shoot(w, i, u, { x: strong.x - u.x, z: strong.z - u.z }, 27, 16)
+        if (arch)
+          shoot(
+            w,
+            i,
+            u,
+            { x: strong.x - u.x, z: strong.z - u.z },
+            siege ? spec.power : 27,
+            spec.range + 2,
+            false,
+            siege,
+          )
         else damageFort(w, strong, i, 13)
-        u.cooldown = w.frame + 5
+        u.cooldown = w.frame + spec.delay
       }
       continue
     } else {
@@ -1516,6 +1957,7 @@ function motion(w: World, second: boolean) {
               t &&
               !t.scenery &&
               solid(t) &&
+              !['Moat', 'Canal'].includes(t.kind) &&
               fights(t.owner) &&
               distance(t, u) < (t.kind === 'Keep' ? 3.75 : 2.55) &&
               sight(w, u, t)
@@ -1537,10 +1979,21 @@ function motion(w: World, second: boolean) {
         pace = 1.7
         u.state = 'Sentry'
       } else if (!friendly) {
-        const plunder = w.buildings.find(
-          (b) =>
-            solid(b) && b.owner === u.enemy && ['Market', 'Workshop'].includes(b.kind) && distance(b, u) < 13,
-        )
+        const plunder =
+          w.buildings.find(
+            (b) =>
+              b.hp &&
+              b.owner === u.enemy &&
+              ['Treasury', 'Storehouse'].includes(b.kind) &&
+              distance(u, b) < 40,
+          ) ||
+          w.buildings.find(
+            (b) =>
+              solid(b) &&
+              b.owner === u.enemy &&
+              ['Market', 'Workshop'].includes(b.kind) &&
+              distance(b, u) < 13,
+          )
         aim = plunder || u.target
         u.state = 'Raid'
       } else if (u.order === 'Patrol') {
@@ -1574,17 +2027,19 @@ function motion(w: World, second: boolean) {
     for (const b of w.buildings)
       if (b.hp && b.kind === 'Watchtower') {
         const foe = w.units
-          .filter((u) => isFoe(w, b.owner, u) && distance(b, u) < 14 && sight(w, b, u))
+          .filter((u) => isFoe(w, b.owner, u) && distance(b, u) <= protection.Watchtower && sight(w, b, u))
           .sort((u, v) => distance(u, b) - distance(v, b))[0]
         if (foe) hitUnit(w, foe, 20)
       }
     for (const f of active)
       if (f.status === 'Active') {
         const near = w.units
-          .filter((u) => enemies(f, u.owner) && distance(u, f) < 14)
+          .filter((u) => enemies(f, u.owner) && distance(u, f) < 19)
           .sort((a, b) => distance(f, a) - distance(f, b))[0]
-        if (near) hitUnit(w, near, 10)
-        else for (const [j, v] of w.v.entries()) if (enemies(f, j) && distance(v.hero, f) < 14) harm(w, v, 8)
+        if (near) hitUnit(w, near, 13 + Math.min(25, Math.floor(f.max / 65)))
+        else
+          for (const [j, v] of w.v.entries())
+            if (enemies(f, j) && !v.hero.sneak && distance(v.hero, f) < 25) harm(w, v, 13)
       }
   }
   w.units = w.units.filter(

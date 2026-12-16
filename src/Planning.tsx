@@ -1,3 +1,10 @@
+import { administration } from './realms'
+import { Census } from './Politics'
+import { Anchor, Tent, Warehouse, Vault, Building2, Sailboat } from 'lucide-react'
+import { Repair } from './Management'
+import { known } from './frontier'
+import { layout, layouts } from './expansion'
+import { foodLimit } from './economy'
 import { Wheat, Wind, Mountain, Anvil, Spool, DoorOpen, ShieldPlus, Axe, WavesLadder } from 'lucide-react'
 import { landInfo, work, output, goods, gates, resources, region } from './economy'
 import { income } from './world'
@@ -57,7 +64,7 @@ export function selectTool(name: string) {
   update()
 }
 export function rotate() {
-  if (s.tool === 'Wall' || s.tool === 'Gate') {
+  if (['Wall', 'Gate', 'Ditch', 'Drawbridge', 'Hamlet', 'Garrison', 'Citadel', 'Kingdom'].includes(s.tool)) {
     s.vertical = !s.vertical
     if (s.anchor) s.anchor = null
     update()
@@ -77,8 +84,8 @@ const tools = [
   ['House', Home, 'Paint green housing zones. Families move in along connected roads.'],
   ['Market', Store, 'Paint blue trade zones. Markets support guilds within 15 m.'],
   ['Workshop', Factory, 'Paint amber craft zones. Workshops provide timber and jobs.'],
-  ['Well', Waves, 'Prevents and contains fire within 11 m. Enables stone upgrades and fills buckets.'],
-  ['Watchtower', Castle, 'Protects buildings within 16 m and attacks enemies within 14 m.'],
+  ['Well', Waves, 'Prevents and contains fire within 20 m. Enables stone upgrades and fills buckets.'],
+  ['Watchtower', Castle, 'Protects buildings and attacks enemies within 26 m.'],
   [
     'Wall',
     BrickWall,
@@ -88,14 +95,14 @@ const tools = [
   [
     'Gate',
     DoorOpen,
-    'Build on a private road or straight wall. Select the gate to open or close it. R rotates.',
+    'Build on any road on your land or straight wall. Select the gate to open or close it. R rotates.',
   ],
   [
     'Ditch',
     WavesLadder,
-    'Protect fields and riverbank buildings from floods within 10 m. Drag to dig a channel.',
+    'Protect fields and riverbank buildings from floods within 10 m. Drag an L or press R to turn.',
   ],
-  ['Shelter', ShieldPlus, 'Protect structures within 14 m against storms and earthquake damage.'],
+  ['Shelter', ShieldPlus, 'Protect structures within 24 m against storms and earthquake damage.'],
   ['Farm', Wheat, 'Grow 7 food per harvest. Farmland and floodplains add 3. Connect to a road.'],
   ['Mill', Wind, 'Adds 3 food to each of two connected farms.'],
   ['Woodlot', Axe, '4 timber each harvest, doubled in forests.'],
@@ -107,7 +114,32 @@ const tools = [
   ['Mine', Pickaxe, 'Extract ore for smiths. Rich deposits in highlands and mountains.'],
   ['Smithy', Anvil, 'Converts 2 ore and 2 timber to 1 arms. Each saves 15 gold on a recruit.'],
   ['Weaver', Spool, 'Uses 1 surplus food per cycle to produce 1 cloth for export.'],
-  ['Remove', Pickaxe, 'Drag to demolish your structures. Keeps and public roads are protected.'],
+  ['Hall', Landmark, 'A town hall administers ten more plots. Population and supplies still matter.'],
+  ['Citadel', Castle, 'A complete walled district. Click a clear acquired plot. Includes 30% premium.'],
+  [
+    'Kingdom',
+    Landmark,
+    'A walled capital with halls, markets, farms and barracks. Click the center of a clear 3 × 3 block of acquired plots.',
+  ],
+  ['Barracks', Tent, 'Each tier adds 6 troops and unlocks a unit type. Select to upgrade.'],
+  ['Storehouse', Warehouse, 'Holds supplies and adds room for 60 food. Protect it from raiders.'],
+  ['Treasury', Vault, 'Moves gold out of your keep. Adds 6% building revenue once per village.'],
+  ['District', Building2, 'Paint mixed housing, markets and workshops along streets. Pay per square.'],
+  ['Moat', Waves, 'Drag a defensive channel. Cross it with a drawbridge.'],
+  ['Drawbridge', Construction, 'Replace one moat square. Select to raise or lower.'],
+  ['Canal', Sailboat, 'Drag a line or L from your riverbank to a harbor.'],
+  ['Harbor', Anchor, 'Place beside owned water or a canal. Select to launch a trader or patrol.'],
+  [
+    'Hamlet',
+    Home,
+    '3 × 3 farming village with an outpost, roads and jobs. Acquired plots only. Includes 30% premium.',
+  ],
+  [
+    'Garrison',
+    Castle,
+    '3 × 3 outpost with barracks, storage and a tower. Acquired plots only. Includes 30% premium.',
+  ],
+  ['Remove', Pickaxe, 'Drag to demolish your structures. You may remove starter roads on your land.'],
 ] as const
 export function Builder() {
   const w = s.w,
@@ -131,19 +163,22 @@ export function Builder() {
           <strong>{m.waiting}</strong>Zoned
         </div>
       </div>
-      <div className="tabs">
-        {['Town', 'Trades', 'Defence'].map((k) => (
+      <Repair />
+      <div className="tabs categories">
+        {['Town', 'Trades', 'Defence', 'Plans'].map((k) => (
           <button
             key={k}
             aria-pressed={category === k}
             onClick={() => {
               group(k)
               setHelp(
-                k === 'Trades'
-                  ? 'Connect trades to roads. Yield varies by terrain.'
-                  : k === 'Defence'
-                    ? 'Close your gates during raids. Reopen to resume trade.'
-                    : 'Connect zones to roads to grow.',
+                k === 'Plans'
+                  ? 'Paint a mixed district or place a complete village on an acquired plot for 30% extra gold.'
+                  : k === 'Trades'
+                    ? 'Connect trades to roads. Yield varies by terrain.'
+                    : k === 'Defence'
+                      ? 'Close your gates during raids. Reopen to resume trade.'
+                      : 'Connect zones to roads to grow.',
               )
             }}
           >
@@ -157,13 +192,52 @@ export function Builder() {
             ([k]) =>
               k === 'Remove' ||
               (category === 'Town'
-                ? !work.includes(k) && !['Ditch', 'Gate', 'Shelter'].includes(k)
+                ? !work.includes(k) &&
+                  ![
+                    'Ditch',
+                    'Gate',
+                    'Shelter',
+                    'Barracks',
+                    'Moat',
+                    'Drawbridge',
+                    'Canal',
+                    'Harbor',
+                    'District',
+                    'Hamlet',
+                    'Garrison',
+                    'Citadel',
+                    'Kingdom',
+                  ].includes(k)
                 : category === 'Trades'
-                  ? work.includes(k) || k === 'Workshop' || k === 'Market'
-                  : ['Well', 'Watchtower', 'Wall', 'Gate', 'Ditch', 'Shelter'].includes(k)),
+                  ? work.includes(k) || ['Workshop', 'Market', 'Canal', 'Harbor'].includes(k)
+                  : category === 'Plans'
+                    ? [
+                        'House',
+                        'Workshop',
+                        'Market',
+                        'District',
+                        'Hamlet',
+                        'Garrison',
+                        'Citadel',
+                        'Kingdom',
+                      ].includes(k)
+                    : [
+                        'Well',
+                        'Watchtower',
+                        'Wall',
+                        'Gate',
+                        'Ditch',
+                        'Shelter',
+                        'Moat',
+                        'Drawbridge',
+                        'Barracks',
+                      ].includes(k)),
           )
           .map(([k, Icon, msg]) => {
-            const price = k === 'Remove' ? 0 : prices[k]
+            const plan = Object.hasOwn(layouts, k)
+              ? layout(k as keyof typeof layouts, { x: 0, z: 0 }, false)
+              : null
+            const price = plan?.gold ?? prices[k as keyof typeof prices] ?? 0
             return (
               <button
                 key={k}
@@ -179,8 +253,10 @@ export function Builder() {
                   <small>
                     {price ? (
                       <>
-                        {price} <Coins /> {Math.ceil(price / 4)} <Trees />
+                        {price} <Coins /> {plan?.wood ?? Math.ceil(price / 4)} <Trees />
                       </>
+                    ) : k === 'District' ? (
+                      '35–65g / site'
                     ) : (
                       'No cost'
                     )}
@@ -248,7 +324,7 @@ export function Town() {
   return (
     <>
       <h3>
-        {v.name} · {milestones[rank - 1]?.name ?? 'Hamlet'}
+        {v.name} · {milestones[rank - 1]?.name ?? 'Settlement'}
       </h3>
       <p>
         {m.pop} residents · {m.jobs} jobs · {m.plots} plots
@@ -263,6 +339,8 @@ export function Town() {
       ) : (
         <p>Your capital can expand indefinitely.</p>
       )}
+      <Census />
+      <Repair />
       <label>Stores · every 6 seconds</label>
       <div className="stocks">
         {goods.map((k) => {
@@ -281,7 +359,7 @@ export function Town() {
       </div>
       <p>
         {landInfo(w, v)} at home. {p.harvest} food harvested · {p.use} eaten · {p.cloth} used by weavers.
-        Excess spoils beyond {120 + p.use * 12}.
+        Excess spoils beyond {foodLimit(w, s.seat, p.use)}.
       </p>
       <p>
         {Math.round(p.staff * 100)}% staffed · {stock.morale}% morale · {stock.shipments} exports
@@ -312,6 +390,13 @@ export function Town() {
         </>
       )}
       <label>Local tax</label>
+      {w.domains && (
+        <p>
+          Every 6s · {gain.gross} income after basic upkeep. Local services retain {gain.local}, land
+          administration costs {gain.administration} and additional army pay costs {gain.payroll}. Net +
+          {gain.gold} gold, with a minimum of 3.
+        </p>
+      )}
       <div className="row equal">
         {[8, 10, 12].map((j) => (
           <button key={j} aria-pressed={tax === j} onClick={() => cmd('tax', { j })}>
@@ -393,8 +478,8 @@ export function ToolTray() {
         <ChevronLeft />
         {k}
       </button>
-      {(k === 'Wall' || k === 'Gate') && (
-        <button onClick={rotate} title="Rotate wall">
+      {['Wall', 'Gate', 'Ditch', 'Drawbridge', 'Hamlet', 'Garrison', 'Citadel', 'Kingdom'].includes(k) && (
+        <button onClick={rotate} title="Rotate placement">
           <RotateCw />R · {(plan?.turn ?? s.vertical) ? 'N–S' : 'E–W'}
         </button>
       )}
@@ -438,8 +523,9 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
     t = survey(w, i, s.selectedLot),
     o = t.owner,
     held = o === i,
+    a = administration(w, i),
     battle = w.sieges[t.id],
-    f = t.fort
+    f = t.fort && known(w, i, t.fort) ? t.fort : null
   const occupied = o !== undefined && !held
   const plots = []
   for (let z = -4; z <= 4; z++)
@@ -447,6 +533,7 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
       const p = { x: s.atlas.x + x * SIZE, z: s.atlas.z + z * SIZE },
         a = survey(w, i, p),
         owner = a.owner
+      if (a.fort && !known(w, i, a.fort)) a.fort = null
       const selected = a.id === t.id,
         capital = w.v.findIndex((v) => lot(v) === a.id)
       const y = level(w, p)
@@ -454,7 +541,7 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
         owner !== undefined
           ? colors[owner]
           : a.fort
-            ? '#a34d38'
+            ? (a.fort.crown?.color ?? '#a34d38')
             : a.linked
               ? '#64764a'
               : y < 0.4
@@ -597,10 +684,23 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
               </>
             ) : t.linked ? (
               <>
-                <p>Expand your town by 11 × 11 squares. Purchases must share a border.</p>
+                <p>
+                  {w.domains
+                    ? (a.reason || 'Border ready') +
+                      ' · ' +
+                      a.need +
+                      ' residents, ' +
+                      a.timber +
+                      ' timber, ' +
+                      a.stone +
+                      ' stone. Capacity ' +
+                      a.limit +
+                      ' plots.'
+                    : 'Expand by 11 × 11 squares.'}
+                </p>
                 <button
                   className="primary wide"
-                  disabled={v.gold < t.price}
+                  disabled={v.gold < t.price || !!(w.domains && a.reason)}
                   onClick={() => cmd('buy', t.center)}
                 >
                   Buy plot · {t.price} gold
@@ -610,6 +710,13 @@ export function Atlas({ scout }: { scout: (f: Fort) => void }) {
               <p>Buy an adjoining plot from the highlighted border first.</p>
             )}
             {battle && <p>Occupation · {battle.progress} / 10</p>}
+            <button
+              className="wide"
+              disabled={!!v.mission || v.gold < 25}
+              onClick={() => cmd('scout', t.center)}
+            >
+              {v.mission ? 'Scout away · ' + (v.mission.due - w.time) + 's' : 'Scout region · 25 gold'}
+            </button>
             <button className="wide" onClick={() => center(t.center)}>
               View terrain
             </button>

@@ -1,6 +1,7 @@
+import { known } from './frontier'
 import { region } from './economy'
 import * as T from 'three'
-import { cottages, defenders, rng, terrain, mapSeed, colors, type World, type Point } from './world'
+import { lot, cottages, defenders, rng, terrain, mapSeed, colors, type World, type Point } from './world'
 const stone = '#bfa991',
   slate = '#283e52',
   dark = '#443131',
@@ -192,11 +193,11 @@ export class Batch {
     }
     this.add('box', '#8b7c71', x, y + 0.25, z, turn ? 0.55 : l, 0.5, turn ? l : 0.55)
   }
-  house(x: number, y: number, z: number, s: number, t = 1, craft = false) {
+  house(x: number, y: number, z: number, s: number, t = 1, craft = false, tiles?: string) {
     this.add('shadow', '#282522', x + s * 0.34, y + 0.057, z - s * 0.2, s * 2.69, 0.018, s * 1.9, 0.32)
     const a = this.add.bind(this),
       h = s * (1.12 + t * 0.34),
-      c = t === 3 ? slate : craft ? '#733627' : '#aa4324'
+      c = t === 3 ? slate : craft ? '#733627' : (tiles ?? '#aa4324')
     a('box', t > 1 ? stone : '#edc78e', x, y + h / 2, z, 1.48 * s, h, 1.18 * s)
     for (const dx of [-0.69, 0, 0.69])
       a('box', dark, x + dx * s, y + h * 0.5, z, 0.09 * s, h, 0.09 * s + 1.17 * s)
@@ -213,7 +214,15 @@ export class Batch {
   }
   person(x: number, y: number, z: number, c: string) {
     this.add('shadow', '#111722', x + 0.23, y + 0.064, z - 0.13, 1.31, 0.016, 0.64, 0.4)
-    this.add('box', c, x, y + 0.58, z, 0.44, 0.66, 0.34)
+    this.add('shaft', c, x, y + 0.58, z, 0.5, 0.66, 0.37)
+    this.add('shaft', dark, x, y + 0.48, z, 0.53, 0.085, 0.4)
+    this.add('box', gold, x, y + 0.48, z + 0.21, 0.11, 0.08, 0.035)
+    this.add('rock', c, x, y + 1.27, z - 0.06, 0.15, 0.2, 0.31)
+    for (const dx of [-1, 1]) {
+      this.add('rock', '#85959b', x + dx * 0.24, y + 0.79, z, 0.25, 0.28, 0.36)
+      this.add('box', dark, x + dx * 0.079, y + 1, z + 0.16, 0.036, 0.05, 0.035)
+      this.add('shaft', dark, x + dx * 0.11, y + 0.1, z + 0.03, 0.19, 0.2, 0.26)
+    }
     for (const dx of [-0.11, 0.11]) this.add('box', dark, x + dx, y + 0.2, z, 0.16, 0.4, 0.18)
     this.add('rock', '#df9a69', x, y + 1, z, 0.38, 0.4, 0.37)
     this.add('shaft', '#536675', x, y + 1.12, z, 0.41, 0.22, 0.41)
@@ -445,13 +454,19 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
   group.add(new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, flatShading: true })))
   return group
 }
-export function town(w: World, center: Point) {
+export function town(w: World, center: Point, seat = 0) {
   const b = new Batch(),
     height = (x: number, z: number) => terrain(mapSeed(w), x, z)
-  for (const a of w.buildings) {
+  const capitals = Object.values(w.forts).filter(
+    (f) => known(w, seat, f) && f.status === 'Active' && (f.crown?.rank ?? 0) >= 2,
+  )
+  const cities = capitals.flatMap((f) =>
+    cottages(f).filter((t) => Math.hypot(t.x - center.x, t.z - center.z) < 112),
+  )
+  for (const a of [...w.buildings, ...cities]) {
     const { x, z, tier: t, kind: k } = a,
       y = height(x, z),
-      c = colors[a.owner]
+      c = a.scenery ? (w.forts[w.domains?.[lot(a)] ?? '']?.crown?.color ?? red) : colors[a.owner]
     if (Math.hypot(x - center.x, z - center.z) > 110) continue
     if (a.planned) {
       b.add(
@@ -486,6 +501,25 @@ export function town(w: World, center: Point) {
           0.24,
           j,
         )
+    } else if (k === 'Hall') {
+      b.house(x, y, z, 1.56, 3)
+      b.add('shaft', stone, x, y + 4.18, z, 1.42, 2.65, 1.42)
+      b.add('shaft', gold, x, y + 5.42, z, 1.59, 0.16, 1.59)
+      b.add('spire', c, x, y + 6.35, z, 2.1, 1.94, 2.1)
+      b.flag(x, y + 7.23, z, 1.4, c)
+      b.add('lit', gold, x, y + 4.8, z + 0.7, 0.31, 0.56, 0.1)
+    } else if (k === 'Outpost' && a.royal) {
+      b.add('box', stone, x, y + 2.75, z, 2.55, 5.5, 2.55)
+      for (const dy of [0.3, 3.1, 5.5]) b.add('box', '#836856', x, y + dy, z, 2.78, 0.19, 2.78)
+      b.add('roof', slate, x, y + 6.55, z, 2.95, 2.16, 2.95)
+      b.flag(x, y + 7.4, z, 2.75, c)
+      b.add('box', dark, x, y + 0.99, z + 1.29, 1.16, 2, 0.09)
+      for (const dx of [-1, 1]) {
+        b.add('box', c, x + dx * 0.73, y + 3.34, z + 1.4, 0.51, 1.58, 0.09)
+        b.add('lit', gold, x + dx * 0.62, y + 4.62, z + 1.29, 0.34, 0.81, 0.09)
+        b.add('lit', gold, x + dx * 1.29, y + 4.62, z, 0.09, 0.81, 0.34)
+        for (const dz of [-1, 1]) b.tower(x + dx, y, z + dz, 3.62, 0.97, c)
+      }
     } else if (k === 'Outpost') {
       b.house(x, y, z, 1.37, 2)
       b.flag(x, y + 3, z, 1.8, c)
@@ -530,10 +564,93 @@ export function town(w: World, center: Point) {
             0.42,
           )
       for (const q of [-1.38, 1.38]) b.add('box', wood, x, y + 0.28, z + q, 3, 0.12, 0.1)
+    } else if (k === 'Moat' || k === 'Canal' || k === 'Drawbridge') {
+      b.add('box', k === 'Canal' ? '#318694' : '#236575', x, y + 0.046, z, 3, 0.11, 3)
+      for (const side of [-1, 1]) {
+        b.add('box', '#86c9bd', x + side * 0.55, y + 0.11, z + 0.52 * side, 0.58, 0.015, 0.08)
+        if (k === 'Drawbridge') {
+          b.add(
+            'shaft',
+            wood,
+            x + (a.turn ? 0 : side * 1.27),
+            y + 0.92,
+            z + (a.turn ? side * 1.27 : 0),
+            0.21,
+            1.84,
+            0.21,
+          )
+        }
+      }
+      if (k === 'Canal')
+        for (const [dx, dz] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          if (height(x + dx * 3, z + dz * 3) < 0.4)
+            b.add('box', '#318694', x + dx * 1.86, y - 0.48, z + dz * 1.86, dx ? 0.8 : 3, 1.16, dz ? 0.8 : 3)
+        }
+      if (k === 'Drawbridge')
+        for (let n = -4; n <= 4; n++) {
+          const t = a.open ? n * 0.34 : 0
+          b.add(
+            'box',
+            n % 2 ? wood : '#b88653',
+            x + (a.turn ? t : 0),
+            y + (a.open ? 0.17 : 1.6 + 0.34 * n),
+            z + (a.turn ? 0 : t),
+            a.turn ? (a.open ? 0.32 : 0.15) : 2.5,
+            a.open ? 0.14 : 0.32,
+            a.turn ? 2.5 : a.open ? 0.32 : 0.15,
+          )
+        }
+    } else if (k === 'Harbor') {
+      b.add('box', wood, x, y + 0.16, z, 3, 0.32, 3)
+      b.house(x, y + 0.32, z, 1.18, 1)
+      b.flag(x - 1.19, y + 0.23, z, 2.6, c)
+      for (const q of [-1.25, 1.25]) {
+        b.add('shaft', dark, x + q, y + 0.54, z + 1.24, 0.22, 1.08, 0.22)
+        b.add('wheel', '#ecce94', x + q, y + 0.62, z + 1.38, 0.53, 0.53, 0.53)
+      }
+    } else if (k === 'Treasury' || k === 'Storehouse' || k === 'Barracks') {
+      b.house(x, y, z, 1.39, k === 'Treasury' ? 2 : 1)
+      if (k === 'Barracks') {
+        b.flag(x - 1.05, y + 1.15, z, 1.65, c)
+        for (let q = 0; q < t; q++)
+          b.add('shaft', c, x - 0.59 + q * 0.6, y + 0.86, z + 1, 0.5, 0.14, 0.5, 0, 0, 1.57)
+      } else if (k === 'Treasury') {
+        b.add('shaft', gold, x, y + 1.61, z + 1.03, 0.57, 0.09, 0.57, 0, 0, 1.57)
+        b.add('wheel', wood, x, y + 1.61, z + 1.09, 0.43, 0.43, 0.43)
+      } else
+        for (const q of [-1, 1]) {
+          b.add('shaft', wood, x + q * 0.9, y + 0.35, z + 1, 0.61, 0.7, 0.61)
+          b.add('shaft', slate, x + q * 0.9, y + 0.47, z + 1, 0.62, 0.09, 0.62)
+        }
     } else if (k === 'Ditch') {
-      b.add('box', '#66503a', x, y + 0.06, z, 3, 0.14, 2.6)
-      b.add('box', '#367e87', x, y + 0.14, z, 3, 0.05, 1)
-      for (const q of [-0.72, 0.72]) b.add('box', '#937a50', x, y + 0.19, z + q, 3, 0.29, 0.45)
+      b.add('box', '#66503a', x, y + 0.06, z, 3, 0.14, 3)
+      b.add('box', '#367e87', x, y + 0.14, z, 1, 0.05, 1)
+      const joins = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ].filter(([dx, dz]) =>
+        w.buildings.some((t) => t.hp && t.kind === 'Ditch' && t.x === x + dx * 3 && t.z === z + dz * 3),
+      )
+      if (joins.length < 2)
+        joins.push(
+          ...(a.turn
+            ? [
+                [0, 1],
+                [0, -1],
+              ]
+            : [
+                [1, 0],
+                [-1, 0],
+              ]),
+        )
+      for (const [dx, dz] of joins) b.add('box', '#367e87', x + dx, y + 0.14, z + dz, 1, 0.05, 1)
     } else if (k === 'Gate') {
       const part = (offset: number, dy: number, sx: number, sy: number, sz: number, color: string) => {
         b.add(
@@ -617,7 +734,14 @@ export function town(w: World, center: Point) {
         b.add('shaft', t === 3 ? stone : wood, x, 0.55, z + dz, 0.47, 2.34, 0.5)
       }
     } else {
-      b.house(x, y, z, 1.48, t, k === 'Workshop' || k === 'Smithy')
+      const roof =
+        a.scenery && k === 'House'
+          ? (x > 0 ? ['#386378', '#546f76', '#488685'] : ['#af4827', '#92402c', '#bd702e'])[
+              Math.abs(Math.round((x - z * 2) / 3)) % 3
+            ]
+          : undefined
+      b.house(x, y, z, 1.48, t, k === 'Workshop' || k === 'Smithy', roof)
+      if (k === 'Market' && a.scenery) b.person(x + 1.25, y, z + 1.3, c)
       if (k === 'Smithy') {
         b.add('box', '#534843', x + 0.68, y + 1.89, z - 0.51, 0.65, 3.78, 0.65)
         b.add('lit', '#ff752e', x + 0.68, y + 3.78, z - 0.51, 0.45, 0.08, 0.45)
@@ -634,30 +758,66 @@ export function town(w: World, center: Point) {
     }
   }
   for (const f of Object.values(w.forts)) {
+    if (!known(w, seat, f)) continue
     const { x, z } = f,
       y = height(x, z)
     if (Math.hypot(x - center.x, z - center.z) > 110) continue
     if (f.status === 'Ruins') {
-      if (w.buildings.some((t) => Math.hypot(t.x - x, t.z - z) < 6)) continue
+      if (w.domains?.[lot(f)] || w.buildings.some((t) => Math.hypot(t.x - x, t.z - z) < 6)) continue
       for (let j = 0; j < 14; j++)
         b.add('rock', '#756357', x + Math.sin(j) * 3, y, z + Math.cos(j) * 3, 2, 1 + (j % 3), 1.7)
       continue
     }
-    const c = f.owner < 0 ? red : colors[f.owner]
+    const c = f.owner < 0 ? (f.crown?.color ?? red) : colors[f.owner]
+    const rank = f.crown?.rank ?? 0
+    if (rank >= 2) {
+      const h = 2 + rank * 1.2
+      b.add('box', stone, x, y + h * 0.5, z, 5.8, h, 5.8)
+      for (const dy of [0.45, h * 0.6, h]) b.add('box', '#887866', x, y + dy, z, 6.1, 0.28, 6.1)
+      for (const side of [-1, 1]) {
+        for (const dx of [-1.7, 0, 1.7])
+          for (const dy of [h * 0.4, h * 0.8]) {
+            b.add('lit', gold, x + dx, y + dy, z + side * 2.94, 0.32, 0.83, 0.12)
+            b.add('lit', gold, x + side * 2.94, y + dy, z + dx, 0.12, 0.83, 0.32)
+          }
+        for (const dz of [-2.7, 2.7]) b.tower(x + side * 2.7, y, z + dz, h + 1.5, 1.86, c)
+        b.add('box', c, x + side * 1.2, y + h * 0.7, z + 3.03, 0.67, h * 0.49, 0.12)
+      }
+      b.add('box', dark, x, y + 1.42, z + 2.94, 1.56, 2.84, 0.1)
+      b.add('roof', slate, x, y + h + 1.3, z, 6.48, 2.7, 6.48)
+      b.tower(x, y + h, z, rank + 0.8, 2.65, c)
+      b.flag(x, y + h + rank + 4.8, z, 3.4, c)
+      if (!f.mustered) for (let j = -3; j <= 3; j++) if (j) b.person(x + j * 0.98, y, z + 4.5, c)
+      continue
+    }
     for (const dx of [-3, 3]) {
       b.wall(x + dx, y, z, 6, 1.85, true)
       b.wall(x, y, z + dx, 6, 1.85)
-      for (const dz of [-3, 3]) b.tower(x + dx, y, z + dz, 2.8, 1.45, c, f.max > 100)
+      for (const dz of [-3, 3])
+        b.tower(x + dx, y, z + dz, 2.35 + Math.min(2, f.max / 220), 1.45, c, f.max > 200)
     }
-    for (const h of cottages(f)) b.house(h.x, height(h.x, h.z), h.z, 1.43, h.tier)
+    for (const h of cottages(f)) {
+      const ground = height(h.x, h.z)
+      b.house(h.x, ground, h.z, 1.43, h.tier)
+      if (h.kind === 'Treasury') {
+        b.add('shaft', gold, h.x, ground + 1.58, h.z + 1.03, 0.6, 0.1, 0.6, 0, 0, 1.57)
+        b.add('wheel', wood, h.x, ground + 1.58, h.z + 1.11, 0.45, 0.45, 0.45)
+      }
+      if (h.kind === 'Storehouse')
+        for (const q of [-1, 1]) {
+          b.add('shaft', wood, h.x + q * 0.9, ground + 0.35, h.z + 1, 0.61, 0.7, 0.61)
+          b.add('shaft', slate, h.x + q * 0.9, ground + 0.47, h.z + 1, 0.62, 0.09, 0.62)
+        }
+    }
     if (f.max > 150) b.tower(x, y, z, 5, 2.35, c)
     else b.house(x, y, z, 1.7, 2)
     b.flag(x, y + 3, z, 2, c)
     b.add('box', gold, x, y + 0.5, z + 2, 1.2, 0.83, 0.77)
     if (f.status === 'Active' && !f.mustered)
-      for (let j = 0; j < defenders(f); j++) b.person(x - 2 + j, y, z + 4, c)
+      for (let j = 0; j < Math.min(10, defenders(f)); j++)
+        b.person(x - 2 + (j % 5), y, z + 4 + Math.floor(j / 5), c)
     if (f.status === 'Annexed') b.cart(x - 4, y, z + 1)
   }
   for (const p of w.rocks) b.add('rock', '#665e53', p.x, height(p.x, p.z) + 0.3, p.z, 2, 2, 2)
-  return b.group(18)
+  return b.group(30)
 }

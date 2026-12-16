@@ -1,4 +1,7 @@
-import Peer, { type DataConnection } from 'peerjs'
+import { score, theme } from './music'
+import Peer from 'peerjs'
+import { directInvite, type Wire } from './direct'
+import { signature, checkpoint, readWorld, playerKey } from './checkpoints'
 import { act, realm, step, migrate, parcel, chunk, type World, type Point, type Command } from './world'
 
 let ctx: AudioContext | undefined
@@ -44,44 +47,28 @@ async function digest(w: World) {
   const a = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(w)))
   return Array.from(new Uint8Array(a), (v) => v.toString(16).padStart(2, '0')).join('')
 }
-function db(write?: World) {
-  return new Promise<World | undefined>((resolve, reject) => {
-    const request = indexedDB.open('pact-realm', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore('realms')
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const d = request.result,
-        t = d.transaction('realms', write ? 'readwrite' : 'readonly'),
-        store = t.objectStore('realms')
-      const op = write ? store.put(write, 'last') : store.get('last')
-      t.oncomplete = () => {
-        resolve(write || (op.result as World))
-        d.close()
-      }
-      t.onabort = () => reject(t.error)
-    }
-  })
-}
 export async function save(silent = false) {
+  if (!s.w.party || s.seat < 0) return
+  if (!silent && !s.guest) broadcast(true)
   try {
-    await db(s.w)
+    await checkpoint(s.w, s.seat)
     s.saved = true
     if (!silent) toast('Realm saved on this device')
   } catch {
     toast('Browser save failed. Export a file instead.')
   }
 }
-export async function loadGame() {
+export async function loadGame(id?: string) {
   try {
-    const w = await db()
-    if (w) host(w)
+    const w = await readWorld(id)
+    if (w) await host(w)
     else toast('No saved realm yet')
   } catch {
     toast('Unable to open the save')
   }
 }
 export async function exportGame() {
-  const world = s.screen === 'game' ? structuredClone(s.w) : await db()
+  const world = s.screen === 'game' ? structuredClone(s.w) : await readWorld()
   if (!world) return toast('No saved realm yet')
   const file = new Blob([JSON.stringify({ version: 1, world, sha256: await digest(world) })], {
     type: 'application/json',
@@ -105,7 +92,7 @@ export async function importGame(file: File) {
       typeof world.seed !== 'string'
     )
       throw Error()
-    host(world)
+    await host(world)
   } catch {
     toast('Save rejected · invalid format or SHA-256 mismatch')
   }
@@ -114,7 +101,9 @@ export const s = {
   screen: location.hash.slice(1).match(/^[A-Z]{4}$/) ? 'join' : 'menu',
   panel: '',
   saved: false,
+  speed: 1,
   muted: localStorage.mute === 'yes',
+  music: localStorage.music !== 'off',
   w: realm('Valiant', ['Harborkeep']),
   seat: 0,
   code: '',
@@ -138,6 +127,8 @@ export const s = {
   zoom: 30,
   toast: '',
   pause: false,
+  ready: false,
+  signal: sessionStorage.signal || '',
   turn: sessionStorage.turn || '',
   username: sessionStorage.turnuser || '',
   credential: sessionStorage.turnpass || '',
@@ -165,7 +156,7 @@ export function toast(msg: string) {
     update()
   }, 3100)
 }
-db()
+readWorld()
   .then((w) => {
     s.saved = !!w
     update()
@@ -179,7 +170,9 @@ export function center(p: Point) {
   s.panel = ''
   update()
 }
+export const canAccelerate = () => !s.guest && !s.hero && !peers.length
 export function resetView() {
+  s.speed = 1
   s.hero = false
   s.yaw = 0.44
   s.zoom = 30
@@ -200,6 +193,7 @@ export function toggleHero() {
   if (s.hero) cmd('guard', { j: 0 })
   s.cursor = s.anchor = null
   s.hero = !s.hero
+  s.speed = 1
   s.tool = ''
   s.panel = ''
   s.selection = null
@@ -218,15 +212,31 @@ export function toggleHero() {
   update()
 }
 let peer: Peer | undefined,
-  link: DataConnection | undefined,
-  peers: DataConnection[] = [],
+  link: Wire | undefined,
+  peers: Wire[] = [],
   dirty = false
+let session = 0,
+  retries = 0,
+  timer = 0,
+  lastBackup = -1
+let hostKey = ''
+const identities = new WeakMap<Wire, string>()
+let manual: ReturnType<typeof directInvite> | undefined
 function close() {
+  session++
+  clearTimeout(timer)
+  timer = 0
+  retries = 0
+  lastBackup = -1
   const old = peer
   peer = undefined
-  old?.destroy()
+  manual?.cancel()
+  manual = undefined
+  const channels = link ? [...peers, link] : peers
   link = undefined
   peers = []
+  for (const c of channels) c.close()
+  old?.destroy()
   s.claims = {}
   s.online = ''
   s.code = ''
@@ -234,12 +244,18 @@ function close() {
   s.guest = false
   s.id = 'host'
   s.seat = 0
+  s.ready = false
+  dirty = false
 }
 export function menu() {
+  if (s.screen === 'game' && s.seat >= 0) {
+    if (!s.guest) broadcast(true)
+    void save(true)
+  }
   close()
   s.screen = 'menu'
   resetView()
-  history.replaceState(null, '', location.pathname)
+  window.history.replaceState(null, '', location.pathname)
   update()
 }
 function options() {
@@ -248,47 +264,80 @@ function options() {
   ]
   if (/^turns?:/i.test(s.turn))
     iceServers.push({ urls: s.turn, username: s.username, credential: s.credential })
-  return { config: { iceServers } }
+  let u: URL | undefined
+  try {
+    if (s.signal) u = new URL(s.signal)
+  } catch {
+    toast('Check the PeerServer address in Network settings')
+  }
+  return {
+    config: { iceServers },
+    ...(u
+      ? {
+          host: u.hostname,
+          path: u.pathname,
+          port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80),
+          secure: u.protocol === 'https:',
+        }
+      : {}),
+  }
 }
-// Each reliable ordered channel needs its own baseline. Skip unchanged terrain
-// and courts, including on frequent position updates, without starving new peers.
-const baselines = new WeakMap<DataConnection, { buildings: string; forts: string }>()
-function broadcast() {
+// Ordered channels keep independent baselines. A late join always gets a full world.
+const baselines = new WeakMap<Wire, { buildings: string; forts: string }>()
+function broadcast(snapshot = false) {
   dirty = false
   if (!peers.length) return
-  const { buildings, forts, ...state } = s.w
+  const { buildings, forts, domains, ...state } = s.w
   const next = { buildings: JSON.stringify(buildings), forts: JSON.stringify(forts) }
   for (const c of peers)
-    if (c.open && c.dataChannel.bufferedAmount < 200000) {
+    if (c.open && (snapshot || c.dataChannel.bufferedAmount < 200000)) {
       const old = baselines.get(c)
       const w = {
         ...state,
         ...(old?.buildings === next.buildings ? {} : { buildings }),
-        ...(old?.forts === next.forts ? {} : { forts }),
+        ...(old?.forts === next.forts ? {} : { forts, domains }),
       }
-      c.send({ w, claims: s.claims, started: s.started })
+      c.send({ w, claims: s.claims, started: s.started, snapshot })
       baselines.set(c, next)
     }
 }
-function claim(id: string, i: number) {
-  if (!Number.isInteger(i) || !s.w.v[i] || s.claims[i]) return
-  for (const [key, val] of Object.entries(s.claims)) if (val === id) delete s.claims[+key]
+export function reserved(i: number) {
+  return !!s.w.party?.seats[i] && !s.claims[i]
+}
+export function releaseSeat(i: number) {
+  if (s.guest || !reserved(i)) return
+  delete s.w.party!.seats[i]
+  broadcast()
+  if (s.started) void save(true)
+  update()
+}
+function claim(id: string, i: number, hash: string) {
+  if (!hash || !Number.isInteger(i) || !s.w.v[i] || s.claims[i]) return
+  const seats = s.w.party!.seats
+  if (seats[i] && seats[i] !== hash) return
+  for (const [key, val] of Object.entries(seats))
+    if (val === hash) {
+      delete seats[+key]
+      delete s.claims[+key]
+    }
+  seats[i] = hash
   s.claims[i] = id
   if (id === 'host') {
     s.seat = i
     resetView()
   }
   broadcast()
+  if (s.started) void save(true)
   update()
 }
 export function choose(i: number) {
   if (s.guest) link?.send({ claim: i })
-  else claim('host', i)
+  else claim('host', i, hostKey)
 }
 export function cycle() {
   for (let i = 1; i < s.w.v.length; i++) {
     const n = (s.seat + i) % s.w.v.length
-    if (!s.claims[n]) return choose(n)
+    if (!s.claims[n] && !reserved(n)) return choose(n)
   }
   toast('No open village seats')
 }
@@ -304,132 +353,272 @@ export function cmd(type: string, extra: Omit<Command, 'type'> = {}) {
   if (s.w.seq !== seq) sound(s.w.sound)
   if (type !== 'move') update()
 }
+function welcome(c: Wire, epoch: number) {
+  const hello = () => {
+    if (epoch === session) c.send({ welcome: s.w.party!.id, identity: c.peer })
+  }
+  c.on('open', hello)
+  if (c.open) hello()
+  c.on('error', () => c.close())
+  c.on('close', () => {
+    if (epoch !== session) return
+    peers = peers.filter((t) => t !== c)
+    for (const k in s.claims)
+      if (s.claims[k] === c.peer) {
+        delete s.claims[k]
+        s.w.v[+k].hero.block = false
+      }
+    if (s.started) void save(true)
+    broadcast()
+    update()
+  })
+  c.on('data', async (data: any) => {
+    if (epoch !== session || !data || !c.open) return
+    if (!identities.has(c)) {
+      if (typeof data.hello !== 'string' || data.hello.length !== 36) return
+      const hash = await signature(data.hello)
+      if (epoch !== session || !c.open || identities.has(c)) return
+      if (hash === hostKey || peers.some((t) => identities.get(t) === hash)) {
+        c.send({ busy: true })
+        return
+      }
+      const slots = s.w.party!.seats
+      if (peers.length >= 3 || !s.w.v.some((_, i) => !slots[i] || slots[i] === hash)) {
+        c.send({ full: true })
+        return
+      }
+      identities.set(c, hash)
+      peers.push(c)
+      s.speed = 1
+      const index = s.w.v.findIndex((_, i) => s.w.party!.seats[i] === hash)
+      if (index >= 0) claim(c.peer, index, hash)
+      else {
+        broadcast()
+        update()
+      }
+      return
+    }
+    if (typeof data.claim === 'number') return claim(c.peer, data.claim, identities.get(c)!)
+    const seat = Object.keys(s.claims).find((k) => s.claims[+k] === c.peer)
+    if (!s.started || seat === undefined || !data.c || typeof data.c.type !== 'string') return
+    const { type, x, z, value, j, endX, endZ } = data.c
+    if (
+      [x, z, endX, endZ].some(
+        (n) => n !== undefined && (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER),
+      ) ||
+      (value !== undefined && typeof value !== 'string') ||
+      (j !== undefined && !Number.isInteger(j))
+    )
+      return
+    act(s.w, +seat, { type, x, z, value, j, endX, endZ })
+    dirty = true
+    update()
+  })
+}
+function retry(reason: string) {
+  if (!s.guest || timer) return
+  if (s.screen === 'game') void save(true)
+  const code = s.code
+  const attempts = retries + 1
+  close()
+  s.guest = true
+  s.code = code
+  s.seat = -1
+  s.screen = 'join'
+  s.pause = false
+  s.hero = false
+  document.exitPointerLock?.()
+  retries = attempts
+  const again = code && attempts <= 5
+  s.online = again
+    ? reason + ' · retrying ' + attempts + ' / 5'
+    : reason + ' · Rejoin with a fresh code or load your last saved copy.'
+  if (again)
+    timer = window.setTimeout(
+      () => {
+        timer = 0
+        connect(false)
+      },
+      Math.min(8000, 1000 * attempts),
+    )
+  update()
+}
+function receive(c: Wire, epoch: number) {
+  link = c
+  let first = true
+  c.on('data', (packet: any) => {
+    if (epoch !== session || c !== link || !packet) return
+    if (packet.welcome) {
+      s.id = packet.identity
+      c.send({ hello: playerKey(packet.welcome) })
+      return
+    }
+    if (packet.busy || packet.full) {
+      retries = 5
+      retry(packet.busy ? 'This player is already connected' : 'Room full')
+      return
+    }
+    if (packet.motion) {
+      if (s.started && !first) {
+        s.w.units = packet.units
+        s.w.bolts = packet.bolts
+        s.w.citizens = packet.citizens
+        s.w.frame = packet.frame
+      }
+      return
+    }
+    if (!packet.w || !packet.claims) return
+    const before = s.w.seq
+    s.w = first ? packet.w : { ...s.w, ...packet.w }
+    first = false
+    retries = 0
+    s.online = 'Online'
+    s.ready = true
+    s.claims = packet.claims
+    s.started = packet.started
+    const seat = s.w.v.findIndex((_, i) => s.claims[i] === s.id)
+    const screen = seat >= 0 && s.started ? 'game' : 'lobby'
+    const entered = screen !== s.screen || seat !== s.seat
+    if (entered) {
+      s.seat = seat
+      s.screen = screen
+      resetView()
+    } else if (s.w.seq !== before) sound(s.w.sound)
+    if (screen === 'game' && (entered || packet.snapshot || s.w.time - lastBackup >= 10)) {
+      lastBackup = s.w.time
+      void save(true)
+    }
+    update()
+  })
+  const lost = () => {
+    if (epoch === session && link === c) retry('Host disconnected')
+  }
+  c.on('close', lost)
+  c.on('error', lost)
+}
 function connect(hosting: boolean) {
-  const name = 'pact-plunder-v3-' + s.code
-  const p = (peer = hosting ? new Peer(name, options()) : new Peer(options()))
+  const epoch = session
+  const name = 'pact-plunder-v4-' + s.code
+  const p = (peer = new Peer(hosting ? name : crypto.randomUUID(), options()))
   s.online = 'Connecting…'
   p.on('error', (err) => {
     if (peer !== p) return
     if (hosting && err.type === 'unavailable-id' && !s.started) {
-      host(s.w)
+      peer = undefined
+      p.destroy()
+      s.code = roomCode()
+      connect(true)
+      update()
       return
     }
-    s.online = hosting ? 'Offline · local play available' : 'Room unavailable · check code and relay'
+    if (!hosting && !s.ready) {
+      retry('Room unavailable')
+      return
+    }
+    s.online = 'Signaling offline · use direct invite or retry'
     update()
   })
   p.on('disconnected', () => {
-    if (peer === p) {
-      s.online = 'Signaling offline'
-      update()
-    }
+    if (p !== peer) return
+    s.online = 'Signaling offline · direct connections can continue'
+    update()
+    window.setTimeout(() => {
+      if (peer === p && p.disconnected && !p.destroyed) p.reconnect()
+    }, 3000)
   })
   p.on('open', (id) => {
     if (peer !== p) return
-    if (hosting) {
+    if (hosting || link?.open) {
       s.online = 'Online'
       update()
       return
     }
     s.id = id
-    const c = (link = p.connect(name, { reliable: true }))
-    c.on('open', () => {
-      s.online = 'Online'
-      update()
-    })
-    c.on('data', (packet: any) => {
-      if (peer !== p) return
-      if (packet.motion) {
-        if (s.started) {
-          s.w.units = packet.units
-          s.w.bolts = packet.bolts
-          s.w.citizens = packet.citizens
-          s.w.frame = packet.frame
-        }
-        return
-      }
-      const before = s.w.seq
-      s.w = { ...s.w, ...packet.w }
-      s.claims = packet.claims
-      s.started = packet.started
-      const seat = Object.values(s.claims).includes(id)
-        ? Number(Object.keys(s.claims).find((k) => s.claims[+k] === id))
-        : -1
-      const screen = seat >= 0 && s.started ? 'game' : 'lobby'
-      if (screen !== s.screen || seat !== s.seat) {
-        s.seat = seat
-        s.screen = screen
-        resetView()
-      } else if (s.w.seq !== before) sound(s.w.sound)
-      update()
-    })
-    c.on('close', () => {
-      if (peer === p) {
-        menu()
-        toast('Host disconnected')
-      }
-    })
+    const c = p.connect(name, { reliable: true })
+    receive(c, epoch)
+    window.setTimeout(() => {
+      if (epoch === session && link === c && !s.ready) retry('Connection timed out')
+    }, 18000)
   })
   if (hosting)
     p.on('connection', (c) => {
-      c.on('open', () => {
-        peers.push(c)
-        broadcast()
-      })
-      c.on('data', (data: any) => {
-        if (peer !== p || !data) return
-        if (typeof data.claim === 'number') {
-          claim(c.peer, data.claim)
-          return
-        }
-        const seat = Object.keys(s.claims).find((k) => s.claims[+k] === c.peer)
-        if (!s.started || seat === undefined || !data.c || typeof data.c.type !== 'string') return
-        const { type, x, z, value, j, endX, endZ } = data.c
-        if (
-          [x, z, endX, endZ].some(
-            (n) => n !== undefined && (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER),
-          ) ||
-          (value !== undefined && typeof value !== 'string') ||
-          (j !== undefined && !Number.isInteger(j))
-        )
-          return
-        act(s.w, +seat, { type, x, z, value, j, endX, endZ })
-        dirty = true
-        update()
-      })
-      c.on('close', () => {
-        if (peer !== p) return
-        peers = peers.filter((t) => t !== c)
-        for (const k in s.claims) if (s.claims[k] === c.peer) delete s.claims[k]
-        broadcast()
-        update()
-      })
+      if (p === peer) welcome(c, epoch)
     })
 }
-export function host(w: World) {
-  close()
-  s.w = migrate(w)
-  for (const v of s.w.v) v.hero.block = false
-  s.claims[0] = 'host'
-  s.code = Array.from(crypto.getRandomValues(new Uint8Array(4)), (n) =>
+function roomCode() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(4)), (n) =>
     String.fromCharCode(65 + (n % 26)),
   ).join('')
+}
+export async function host(w: World) {
+  close()
+  const epoch = session
+  s.w = migrate(w)
+  if (!s.w.party) s.w.party = { id: crypto.randomUUID(), seats: {} }
+  const hash = await signature(playerKey(s.w.party.id))
+  if (epoch !== session) return
+  hostKey = hash
+  for (const v of s.w.v) v.hero.block = false
+  const seats = s.w.party.seats
+  // On a different device, the file holder can reassign their own village in the lobby.
+  const returning = s.w.v.findIndex((_, i) => seats[i] === hash)
+  s.seat = returning >= 0 ? returning : s.w.v.findIndex((_, i) => !seats[i])
+  if (s.seat >= 0) {
+    seats[s.seat] = hash
+    s.claims[s.seat] = 'host'
+  }
+  s.code = roomCode()
   s.screen = 'lobby'
   resetView()
+  connect(true)
+  update()
+}
+export function retrySignal() {
+  if (s.guest || peers.length) return
+  const old = peer
+  peer = undefined
+  old?.destroy()
   connect(true)
   update()
 }
 export function join(code: string) {
   close()
   s.guest = true
+  s.seat = -1
   s.code = code
   connect(false)
   update()
 }
+export async function offerDirect() {
+  manual?.cancel()
+  const epoch = session
+  manual = directInvite(options().config, (c) => welcome(c, epoch))
+  return manual.offer()
+}
+export async function answerDirect(value: string) {
+  close()
+  s.guest = true
+  s.seat = -1
+  const epoch = session
+  manual = directInvite(options().config, (c) => receive(c, epoch))
+  // The host-side wire supplies the id used in claims for manual peers.
+  s.id = crypto.randomUUID()
+  s.online = 'Waiting for the host to accept'
+  update()
+  return manual.answer(value)
+}
+export async function acceptDirect(value: string) {
+  if (!manual) throw Error()
+  await manual.accept(value)
+  manual = undefined
+}
 export function start() {
+  if (s.guest || s.seat < 0) return
   s.screen = 'game'
   s.started = true
   resetView()
-  broadcast()
+  broadcast(true)
+  void save(true)
   sound('horn')
   update()
 }
@@ -457,11 +646,13 @@ setInterval(() => {
   simulatedAt += count * 200
   const seq = s.w.seq,
     second = s.w.time
-  for (let n = 0; n < Math.min(count, 10); n++) step(s.w)
+  // Keep multiplayer and first-person physics on normal time.
+  if (peers.length || s.hero) s.speed = 1
+  for (let n = 0; n < Math.min(count, 10) * s.speed; n++) step(s.w)
   if (s.w.time !== second) {
     if (s.w.seq !== seq) sound(s.w.sound)
     if (s.w.events.some((e) => e.kind === 'Wildfire')) sound('fire')
-    if (Math.floor(s.w.time / 30) > Math.floor(second / 30)) void save(true)
+    if (Math.floor(s.w.time / 10) > Math.floor(second / 10)) void save(true)
     broadcast()
     update()
   } else {
@@ -471,6 +662,13 @@ setInterval(() => {
         c.send({ motion: true, units: s.w.units, bolts: s.w.bolts, citizens: s.w.citizens, frame: s.w.frame })
   }
 }, 200)
-window.addEventListener('pagehide', () => {
-  if (s.screen === 'game' && !s.guest) void save(true)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && s.screen === 'game') void save(true)
 })
+window.addEventListener('pagehide', () => {
+  if (s.screen === 'game') void save(true)
+})
+setInterval(() => {
+  if (ctx?.state === 'running')
+    score(ctx, s.music && !s.muted && s.screen === 'game' && !s.pause ? theme(s.w, s.seat) : null)
+}, 95)
