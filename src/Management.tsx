@@ -1,90 +1,12 @@
 import { useState } from 'react'
-import { Castle, Trees, Wheat, Mountain, Waves, Compass, Plus } from 'lucide-react'
+import { Compass, Plus } from 'lucide-react'
 import { cmd, s } from './session'
 import { distance, key, type Point, type Building, type Fort } from './world'
-import { goods, region } from './economy'
+import { goods } from './economy'
 import { reputation } from './frontier'
 import { army, channel, damageList, troops, vaults, type Troop } from './expansion'
 
-const biomes = {
-  Forest: [Trees, '+4 timber'],
-  Farmland: [Wheat, '+3 food'],
-  Highlands: [Mountain, '+2 stone or ore'],
-  Meadow: [Wheat, '+1 food'],
-  Floodplain: [Waves, '+3 food'],
-} as const
-export function StartingMap({
-  seed,
-  points,
-  names,
-  choose,
-}: {
-  seed: string
-  points: Point[]
-  names: string[]
-  choose: (i: number, p: Point) => void
-}) {
-  const [seat, set] = useState(0)
-  const i = Math.min(points.length - 1, seat)
-  const tiles = []
-  for (let z = -99; z <= 231; z += 33)
-    for (let x = -165; x <= 165; x += 33) {
-      const p = { x, z },
-        owner = points.findIndex((a) => !distance(a, p))
-      const area = region(seed, p) as keyof typeof biomes
-      const [Icon, bonus] = biomes[area]
-      const label = key(p) + ' · ' + area + ' · ' + bonus
-      tiles.push(
-        <button
-          key={key(p)}
-          className={area}
-          aria-pressed={owner === i}
-          title={label}
-          aria-label={label}
-          disabled={!x || points.some((a, j) => j !== i && distance(a, p) < 99)}
-          onClick={() => choose(i, p)}
-        >
-          {owner >= 0 ? (
-            <>
-              <Castle />
-              {owner + 1}
-            </>
-          ) : (
-            <Icon />
-          )}
-        </button>,
-      )
-    }
-  return (
-    <section className="origins">
-      <label>Choose starting lands</label>
-      <div className="row equal">
-        {points.map((p, j) => (
-          <button key={j} aria-pressed={i === j} onClick={() => set(j)}>
-            {j + 1} · {key(p)}
-          </button>
-        ))}
-      </div>
-      <div className="originMap">{tiles}</div>
-      <div className="mapKey">
-        {Object.entries(biomes).map(([name, [Icon]]) => (
-          <span key={name} className={name}>
-            <Icon />
-            {name}
-          </span>
-        ))}
-      </div>
-      <p>
-        {names[i]} · {key(points[i])} · {region(seed, points[i])} ·{' '}
-        {biomes[region(seed, points[i]) as keyof typeof biomes][1]}
-      </p>
-      <small>
-        North is up. Each square spans 33 m. Choose a dry site at least 99 m from other keeps. Blue marks the
-        river.
-      </small>
-    </section>
-  )
-}
+export { StartingMap } from './StartingMap'
 export function Repair() {
   const list = damageList(s.w, s.seat)
   const n = Math.min(list.length, Math.floor(s.w.v[s.seat].wood / 5))

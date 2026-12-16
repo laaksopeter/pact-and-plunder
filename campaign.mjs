@@ -10,6 +10,7 @@ const time = Number(process.env.SECONDS_TO_TEST || 3600)
 const records = [],
   timings = [],
   attacks = new Set(),
+  objectives = new Map(),
   events = new Set()
 let clashes = 0,
   failures = 0,
@@ -107,12 +108,23 @@ function run(i, t) {
     const f = options[0]
     if (f) {
       attacks.add(f.id)
+      objectives.set(i, f.id)
       call('march', { x: f.x, z: f.z })
     }
   }
   for (const f of Object.values(w.forts))
     if (f.status === 'Defeated' && f.owner === i) call('fate', { value: f.id, j: 1 })
-  if (t === 490 || t === 2870) call('patrol')
+  // Long columns need time to reach a gate. Reinforce the second offensive
+  // from earned supplies instead of withdrawing the moment it reaches town.
+  if ([2890, 3060, 3230].includes(t)) {
+    const target = w.forts[objectives.get(i)]
+    if (target?.status === 'Active') {
+      for (let j = 0; j < 18 && v.gold > 1800; j++)
+        call('recruit', { value: ['Pikeman', 'Cannon', 'Pikeman'][j % 3] })
+      call('march', { x: target.x, z: target.z })
+    } else call('patrol')
+  }
+  if (t === 490 || t === 3500) call('patrol')
   if (t % 60 === 0 && !administration(w, i).reason && v.gold >= 1300 && v.wood >= 350) {
     const options = Object.entries(w.land)
       .filter(([, owner]) => owner === i)

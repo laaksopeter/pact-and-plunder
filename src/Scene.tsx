@@ -15,7 +15,7 @@ import {
 } from '@react-three/rapier'
 import { useMemo, useState, useEffect, useRef, Suspense } from 'react'
 import * as T from 'three'
-import { Batch, landscape, town, sky, vista } from './art'
+import { Batch, landscape, town, sky, vista, tide } from './art'
 import { s, cmd, update } from './session'
 import {
   cottages,
@@ -25,6 +25,7 @@ import {
   snap,
   distance,
   footprint,
+  heroMotion,
   solid,
   level,
   mapSeed,
@@ -183,21 +184,23 @@ function Mobile() {
         part(0, 0.57, -0.66, 0.9, 0.26, 0.23, body)
         continue
       }
+      const skin = ['#e5ad7f', '#bd7650', '#ebba8b', '#91503e', '#d89566'][id % 5]
+      const hair = ['#5e392b', '#4b302a', '#a45527', '#372120', '#b3793e', '#695246'][id % 6]
       for (const side of [-1, 1]) {
         part(0.11 * side, 0.086, 0.035 + side * walk * 0.16, 0.18, 0.16, 0.26, '#322622')
         part(0.244 * side, 0.83, 0, 0.22, 0.22, 0.3, guard ? '#9aadb2' : body)
-        part(0.25 * side, 0.47, -side * walk * 0.13, 0.13, 0.14, 0.15, '#e5ad7f')
+        part(0.25 * side, 0.47, -side * walk * 0.13, 0.13, 0.14, 0.15, skin)
         part(0.074 * side, 1.026, 0.162, 0.037, 0.052, 0.037, '#302424')
         part(0.109 * side, 0.22, side * walk * 0.088, 0.156, 0.43, 0.174, '#48352b', walk * side * 0.46)
         part(0.245 * side, 0.67, -side * walk * 0.11, 0.12, 0.4, 0.14, body, -side * walk * 0.5)
       }
       part(0, 0.62, 0, 0.43, 0.58, 0.33, body)
       part(0, 0.5, 0, 0.45, 0.08, 0.36, '#54362b')
-      part(0, 1.02, 0, 0.33, 0.33, 0.32, '#df9866')
-      part(0, 1.16, 0, 0.4, 0.18, 0.4, guard ? '#596b71' : '#713b1f')
+      part(0, 1.02, 0, 0.33, 0.33, 0.32, skin)
+      part(0, 1.16, 0, 0.4, 0.18, 0.4, guard ? '#596b71' : hair)
       part(0, 0.5, 0.19, 0.098, 0.085, 0.032, '#e8b754')
       part(0, 0.88, 0, 0.39, 0.1, 0.37, guard ? '#c9b98d' : '#f6d29a')
-      part(0, 0.974, 0.17, 0.065, 0.068, 0.075, '#d8865e')
+      part(0, 0.974, 0.17, 0.065, 0.068, 0.075, skin)
       if (guard) {
         part(0, 1.18, 0.01, 0.44, 0.06, 0.43, '#9baeb3')
         part(0, 1.28, -0.018, 0.1, 0.14, 0.34, body)
@@ -237,8 +240,17 @@ function Mobile() {
           box(a.x, y + 1.75, a.z, 1.06, 0.09, 0.07, '#301f1c', ang)
           box(a.x, y + 1.76, a.z, health, 0.105, 0.09, u.owner < 0 ? '#ff4c3c' : '#77ec99', ang)
         }
-      } else if (u.job === 'Trader') part(0, 0.7, -0.25, 0.42, 0.39, 0.28, '#865328')
-      else part(0, 1.11, 0, 0.48, 0.07, 0.48, '#cd9034')
+      } else {
+        part(0, 1.02, -0.15, 0.36, 0.25, 0.1, hair)
+        if (u.job === 'Trader') part(0, 0.7, -0.25, 0.42, 0.39, 0.28, '#865328')
+        if (id % 3 === 0) {
+          part(0, 1.16, 0, 0.56, 0.065, 0.56, '#d79838')
+          part(0, 1.24, 0, 0.37, 0.14, 0.37, '#eabb59')
+        } else if (id % 3 === 1) {
+          part(0, 1.11, -0.21, 0.21, 0.22, 0.2, hair)
+          part(0, 0.63, 0.17, 0.28, 0.44, 0.044, '#f8deb2')
+        } else part(0, 0.93, 0.14, 0.23, 0.117, 0.1, hair)
+      }
     }
     for (const id of actors.keys()) if (!present.has(id)) actors.delete(id)
     const live = new Set<number>()
@@ -309,7 +321,13 @@ function Mobile() {
   }, [s.hero, s.seat, JSON.stringify(s.w.v.map((v) => v.hero))])
   return (
     <>
-      <instancedMesh ref={mesh} args={[bevel, undefined, 12000]} frustumCulled={false}>
+      <instancedMesh
+        castShadow
+        receiveShadow
+        ref={mesh}
+        args={[bevel, undefined, 12000]}
+        frustumCulled={false}
+      >
         <meshStandardMaterial flatShading />
       </instancedMesh>
       <Object3 group={heroes} />
@@ -493,6 +511,12 @@ function Walker() {
       a.setTranslation({ x: h.x, y: ground(h) + 0.82, z: h.z }, true)
       return
     }
+    const clear = heroMotion(s.w, s.seat, p)
+    if (distance(clear, p) > 0.005) {
+      p.x = clear.x
+      p.z = clear.z
+      a.setTranslation(p, true)
+    }
     let vy = a.linvel().y
     const grounded = p.y <= y + 0.13 && vy <= 0.2
     if (grounded) {
@@ -588,13 +612,6 @@ function Walker() {
         .map((f) => (
           <RigidBody type="fixed" key={f.id} position={[f.x, level(s.w, f) + 1, f.z]} colliders={false}>
             <CuboidCollider args={[3.32, 1, 3.32]} />
-          </RigidBody>
-        ))}
-      {s.w.rocks
-        .filter((p) => distance(h, p) < 30)
-        .map((p, i) => (
-          <RigidBody type="fixed" key={i} position={[p.x, level(s.w, p) + 0.3, p.z]} colliders={false}>
-            <CuboidCollider args={[0.78, 0.8, 0.78]} />
           </RigidBody>
         ))}
       <Arms />
@@ -722,6 +739,8 @@ function Play() {
       camera.updateProjectionMatrix()
     }
   }, [camera, s.hero])
+  const sun = useRef<T.DirectionalLight>(null)
+  const target = useMemo(() => new T.Object3D(), [])
   const glide = useRef({ vx: 0, vz: 0, zoom: s.zoom, yaw: s.yaw, y: 1, focus: s.focus })
   const [area, setArea] = useState([chunk(s.focus.x), chunk(s.focus.z)])
   const [cx, cz] = area
@@ -791,17 +810,26 @@ function Play() {
             f.id,
             f.status,
             f.mustered,
+            f.breaches,
             f.crown?.rank,
             f.crown?.plots,
             Math.floor(f.court.pop / ((f.crown?.rank ?? 0) >= 2 ? 100 : 9)),
           ]),
       ),
-      w.rocks.length,
+      JSON.stringify(w.rocks),
     ],
   )
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.11),
       p = s.hero ? s.w.v[s.seat].hero : s.focus
+    tide.value = state.clock.elapsedTime
+    // Keep shadow resolution local even thousands of metres from the origin.
+    if (sun.current) {
+      const x = Math.round(p.x / 6) * 6,
+        z = Math.round(p.z / 6) * 6
+      target.position.set(x, 0, z)
+      sun.current.position.set(x - 27, 42, z + 23)
+    }
     if (!s.hero) {
       const g = glide.current
       const ground = Math.max(0, terrain(mapSeed(w), p.x, p.z))
@@ -952,13 +980,18 @@ function Play() {
   const v = w.v[s.seat]
   return (
     <>
-      <color attach="background" args={['#ccbaa0']} />
-      <fog attach="fog" args={['#c8b99f', s.hero ? 32 : 67, s.hero ? 100 : 157]} />
-      <hemisphereLight args={['#fff4db', '#92919a', 1.76]} />
+      <color attach="background" args={['#c3dce3']} />
+      <fog attach="fog" args={['#c3dce3', s.hero ? 32 : 67, s.hero ? 100 : 157]} />
+      <hemisphereLight args={['#fff7eb', '#a69fa9', 1.95]} />
+      <primitive object={target} />
       <directionalLight
-        position={[-10, 18, 6]}
-        intensity={2.25}
-        color="#ffe0b1"
+        target={target}
+        ref={sun}
+        shadow-camera-near={1}
+        shadow-camera-far={120}
+        shadow-normalBias={0.032}
+        intensity={2.1}
+        color="#ffe6c0"
         castShadow
         shadow-mapSize-width={1536}
         shadow-mapSize-height={1536}
@@ -1033,6 +1066,7 @@ export function Scene() {
   const [scale, setScale] = useState(Math.min(1.35, Math.max(1, devicePixelRatio)))
   return (
     <Canvas
+      shadows="percentage"
       frameloop={s.screen === 'game' || s.screen === 'menu' ? 'always' : 'demand'}
       dpr={scale}
       gl={{ antialias: true, powerPreference: 'high-performance' }}

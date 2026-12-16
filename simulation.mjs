@@ -279,7 +279,11 @@ const stocks = gateTown.v[0].stock
 assert(stocks.morale < 80 && stocks.favor[1] < 60 && !stocks.shipments)
 act(gateTown, 0, { type: 'gate', ...p })
 act(gateTown, 0, { type: 'move', x: -66, z: 4 })
-assert.equal(gateTown.v[0].hero.z, 4)
+// The open gate permits passage, but other residents can deflect the hero past it.
+assert(gateTown.v[0].hero.z < 5 && gateTown.v[0].hero.z >= 3.9)
+assert(
+  gateTown.citizens.every((t) => Math.hypot(t.x - gateTown.v[0].hero.x, t.z - gateTown.v[0].hero.z) >= 0.74),
+)
 wait(gateTown, 30)
 assert.equal(stocks.shipments, 1)
 console.log('PASS wall joints, closed gate collision, trade blockade, alliance consent and recovery')

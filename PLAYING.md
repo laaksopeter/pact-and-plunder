@@ -2,7 +2,9 @@
 
 [Play on GitHub Pages](https://laaksopeter.github.io/pact-and-plunder/)
 
-Use a desktop browser with WebGL, a mouse and a keyboard. Choose **New Realm**, set one to four villages and a seed, then select each numbered seat to choose its capital. The map shows terrain, coordinates and resource bonuses. The central blue band is the river. Click **Create Realm** to open the lobby. Copy the invite link after the room is online. Each friend chooses an open village. The host can start immediately, and guests can join a running session.
+Use a desktop browser with WebGL, a mouse and a keyboard. Choose **New Realm**, set one to four villages and a seed, then select each numbered seat to choose its capital. **World** shows the two empires and two kingdoms, their borders and the river. Hover for coordinates, select a plot and use **Local** for precise resources. You can also use the arrow keys on the world map. Click **Create Realm** to open the lobby. Copy the invite link after the room is online. Each friend chooses an open village. The host can start immediately, and guests can join a running session.
+
+Use **Trade road** to start with a public route to the river. **Frontier** moves your keep away from the highway. **Remote** places you beyond the mountain belt and keeps new courts at least 200 m away at founding. Remaining land still costs gold and materials. The report gives the distance and export interval to the nearest great power. In new worlds, protection requires a capital within 440 m. Local villages can still become trading partners. Older campaigns retain their terrain, trade intervals and eligibility for protection.
 
 ## Controls
 
@@ -50,7 +52,7 @@ Courts collect revenue, trade, recruit and expand. Every five game minutes some 
 
 ## Building a city
 
-Default capitals start 132 metres apart. Custom sites must be at least 99 metres apart. Old saves retain their original terrain and starting locations. Each starting parcel has 11 × 11 squares. The land atlas shows your seat, neighboring borders, unclaimed territory and rivals. Select a plus to buy a parcel sharing an edge. With N plots, the next costs 100 + 25 × N + 12 × (N − 1)² gold. The first costs 125 gold, the fifth expansion costs 417 and the tenth costs 1,322.
+Default capitals start 132 metres apart. Custom sites must be at least 99 metres apart. Old saves retain their original terrain and starting locations. Each starting parcel has 11 × 11 squares. The land atlas shows your seat, neighboring borders, unclaimed territory and rivals. Select a plus to buy a parcel sharing an edge. With N plots in an established world, the next costs 100 + 25 × N + 12 × (N − 1)² plus 12 × max(0, N − 4)² gold. The first costs 125 gold, the fifth expansion costs 429 and the tenth costs 1,754.
 
 Paint zones beside roads that lead to a keep, an outpost or an annexed fort. Green housing attracts residents, blue markets create trade and amber workshops produce timber. To found a remote settlement, start with an outpost and a road beside it. Connected zones develop one at a time. The town panel lists sites that need road access. A lower tax rate accelerates construction. Higher taxes increase revenue. Staff workshops with nearby housing, track jobs and aim for population milestones to earn building supplies. Traders add gold and builders mend damaged buildings in reach of their routes.
 
@@ -99,9 +101,13 @@ Open Events for the next event, its destination and a countdown. Use the coverag
 - Small villages face smaller early raids. Parties scale up to 18 attackers with time, population, holdings and reputation. The base recovery period between court raids is three minutes. Timed realm events are independent.
 - Watchtowers fire at nearby enemies and reduce the odds of infiltration at gates within 26 m.
 
+After an earthquake, use **Clear rubble** in Lord view to salvage one stone per three piles, rounded up. Uncollected piles disappear after 60 game seconds. They never block travel. Older saves discard permanent quake boulders on load. Repair or remove a ruined building to reuse its plot.
+
 ## Gates and alliances
 
 Join straight wall runs at the same square or drag an L. Turns automatically become corner towers. Choose Defence → Gate, then click a straight wall to replace it or place a gate across any road on your land, including an entrance road. Press R for orientation. Open gates have a green signal. Click one or use the Town ledger to close it. An occupied passage clears foot traffic, but a hero must first move aside. Four stone reinforces a wall or gate against siege damage.
+
+Villagers, soldiers and heroes take up space. Mounted heroes and siege engines need extra room. Troops use open gates and gaps, or batter shut gates. A group lands at most one ordinary hit every two seconds on a gate. From full health it holds for about 32 seconds after the first hit, or 66 seconds when reinforced, without repairs or siege damage. Only catapults and cannons can open new wall breaches in combat. Concentrating several engines on one tile has diminishing returns. Large raids can bring a catapult once the village has 120 people. Breaches in enemy districts persist in saves.
 
 Open gates allow traffic and can admit infiltrators. Closed gates block movement and road connections, depress morale and reduce revenue. Closing every gate stops caravans and allied supplies. Each 30 seconds of blockade costs 10 trust with a player ally and 8 with an allied court. Long blockades can end alliances.
 
@@ -115,7 +121,7 @@ Reputation runs from −60 to +60. War and razing move you toward Vengeful. Trea
 
 Choose Frontier to visit a ruler. Mercantile and hospitable neighbors favor trade. Guarded and warlike neighbors weigh the size of your garrison, their own population and trust before sending raiders. Gifts cost 40 gold for 10 trust. Successful exports earn 5 trust. The ruler may refuse a pact or truce. AI allies send supplies each minute through open borders and reduce the size of incoming raids.
 
-In Diplomacy both players must agree to a pact. Either ally can arrange a recurring export. Caravans settle every 30 seconds if connected markets, open borders, stock and funds allow. Food shipments keep 15 rations in reserve. Player buyers retain 80 gold. The ledger shows delivered shipments. Self-sufficient towns can instead rely on local production.
+In Diplomacy both players must agree to a pact. Either ally can arrange a recurring export. Caravans require connected markets, open borders, stock and funds. In new campaigns the interval is 30 seconds through 440 m, 60 seconds through 800 m and 90 seconds beyond that. Food shipments keep 15 rations in reserve. Player buyers retain 80 gold. The ledger shows delivered shipments. Self-sufficient towns can instead rely on local production.
 
 ## Warfare
 
@@ -144,6 +150,7 @@ Use Node 22.18+ and run `npm ci`, then `npm run dev`. To test the production bui
 ```sh
 npx playwright install chromium --only-shell
 node --experimental-strip-types simulation.mjs
+node --experimental-strip-types frontline.mjs
 node expansion.mjs
 node kingdoms.mjs
 node founding.mjs
@@ -167,13 +174,6 @@ The reunion check runs four browser profiles, tests a reconnect during play and 
 
 ### Riverfall timing checks
 
-One growth route reached 572 residents and 14 plots at two hours. It held 25,990 gold before placing the 13,745-gold Kingdom. An alternative branch of the same save spent those funds on barracks, 114 soldiers and replacements. All four capitals below survived 20 minutes when tested independently against that earned force.
+In the current solo growth test, Hawthorn reached 572 residents and 14 plots in two simulated hours, with 24,275 gold before placing the 13,745-gold Kingdom. The test uses scripted construction and management. It does not time a conquest.
 
-For comparison, these controlled runs gave the attacker enough gold and people to start fully equipped against a fresh world. Times run from the march order until the capital falls at normal speed. They exclude building the army. Different roads, troop mixes, growth and alliances will change the result.
-
-| Capital | Starting defenders | Sent | Replacements | Time |
-| --- | ---: | ---: | ---: | ---: |
-| Alderreach Kingdom | 202 | 170 | 17 | 2m 33s |
-| Dawnmere Kingdom | 424 | 140 | 130 | 7m 58s |
-| Veyr Empire | 682 | 160 | 171 | 7m 46s |
-| Solenne Empire | 927 | 180 | 428 | 22m 40s |
+For the separate Solenne stress test, run `RESUPPLY=1 node siege-benchmark.mjs Solenne 180 1800`. The attacker receives troops, population, a treasury and supplies at the beginning. The clock starts with the march and includes replacements every 150 game seconds. The first contact came at 1m 38s. Solenne fell at 15m 54s after 401 replacements. The previous 22m 40s figure used the old movement rules. Neither test includes building up from eight settlers.

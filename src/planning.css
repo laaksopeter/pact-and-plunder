@@ -360,14 +360,66 @@ progress {
   font-size: 12px;
   padding: 4px;
 }
+.startChart {
+  position: relative;
+  width: min(100%, 64vh);
+  aspect-ratio: 73/53;
+  margin: auto;
+  border: 1px solid #c5a76e;
+  overflow: hidden;
+  background: #10252a;
+}
+.startChart canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+.startChart canvas:focus-visible {
+  outline: 2px solid #ffdfa1;
+  outline-offset: -2px;
+}
+.mapNorth {
+  pointer-events: none;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font: 600 13px var(--heading);
+  background: #0b222de6;
+  padding: 4px 7px;
+  color: #fce2ae;
+}
+.mapTabs,
+.mapTabs label,
+.locationReport div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mapTabs label {
+  margin: 0 auto 0 0;
+}
+.mapTabs button {
+  min-height: 27px;
+  padding: 4px 10px;
+}
+.origins .row {
+  margin: 6px 0;
+}
+.origins .row button {
+  min-height: 28px;
+}
 .originMap {
   display: grid;
-  grid-template-columns: repeat(11, 1fr);
-  gap: 2px;
+  grid-template-columns: repeat(13, 1fr);
+  grid-template-rows: repeat(9, 1fr);
+  gap: 1px;
+  width: 100%;
+  height: 100%;
 }
 .originMap button {
   min-height: 0;
-  aspect-ratio: 1;
+  min-width: 0;
   padding: 0;
   gap: 0;
   border: 0;
@@ -375,8 +427,8 @@ progress {
   color: #fbefd8;
 }
 .originMap button svg {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 .originMap .Floodplain {
   background: #326c89;
@@ -384,6 +436,9 @@ progress {
 }
 .originMap .Highlands {
   background: #73635a;
+}
+.originMap .Mountains {
+  background: #56626d;
 }
 .originMap .Forest {
   background: #28584a;
@@ -397,6 +452,26 @@ progress {
   color: #17252b;
   outline: 1px solid #ffe5af;
 }
+.probe {
+  font-size: 14px;
+  min-height: 21px;
+  text-align: center;
+  color: #efcb91;
+  margin-top: 3px;
+}
+.locationReport {
+  border-top: 1px solid #d5ad675c;
+  padding-top: 6px;
+  font-size: 16px;
+  line-height: 1.25;
+}
+.locationReport strong,
+.locationReport svg {
+  color: var(--gold);
+}
+.locationReport small {
+  color: #bdccbf;
+}
 .petition {
   background: #563e2b66;
   border: 1px solid #ba965a77;
@@ -408,47 +483,36 @@ progress {
 
 .mapKey {
   display: flex;
-  gap: 6px;
+  gap: 5px;
+  justify-content: space-between;
   flex-wrap: wrap;
   font-size: 13px;
-  margin-top: 7px;
+  margin: 1px 0 7px;
+}
+.mapKey span {
+  border-bottom: 3px solid;
+  padding: 0 1px 2px;
+  display: flex;
+  gap: 2px;
+  align-items: center;
 }
 .mapKey svg {
-  width: 14px;
-  height: 14px;
-  vertical-align: middle;
-  margin-right: 3px;
-}
-.mapKey .Forest {
-  color: #92d5af;
-}
-.mapKey .Farmland {
-  color: #e5b872;
-}
-.mapKey .Highlands {
-  color: #d7b3a0;
-}
-.mapKey .Floodplain {
-  color: #81cbe8;
-}
-.origins p {
-  font-size: 16px;
-  margin: 6px 0;
+  width: 12px;
+  height: 12px;
 }
 .origins small {
   font-size: 14px;
   display: block;
 }
-.origins label {
-  margin-top: 0;
-}
 @media (min-width: 860px) {
   .card:has(.origins) {
-    width: min(925px, 96vw);
+    width: min(1010px, 96vw);
+    max-height: 96vh;
     display: grid;
-    grid-template-columns: 1fr 1.1fr;
-    gap: 0 32px;
-    align-content: center;
+    grid-template-columns: minmax(280px, 0.82fr) minmax(400px, 1.18fr);
+    gap: 0 24px;
+    align-content: start;
+    padding: 20px 26px;
   }
   .card:has(.origins) > :is(.orn, h2, .seats, .primary) {
     grid-column: 1;
@@ -467,9 +531,24 @@ progress {
     grid-row: 1/5;
     margin: 0;
   }
-  .originMap {
-    width: min(100%, 43vh);
-    margin: auto;
+  .startChart {
+    width: min(100%, max(310px, calc((94vh - 285px) * 1.375)));
+  }
+}
+@media (max-width: 859px) {
+  .card:has(.origins) {
+    width: min(95vw, 520px);
+    padding: 23px 14px;
+  }
+  .mapTabs {
+    flex-wrap: wrap;
+  }
+  .mapTabs label {
+    font-size: 12px;
+  }
+  .mapTabs button {
+    font-size: 11px;
+    padding-inline: 5px;
   }
 }
 .politics {
@@ -591,4 +670,12 @@ progress {
   border: 1px solid #bd9459;
   padding: 10px;
   margin: 8px 0;
+}
+main.sub:has(.origins) .utilities {
+  display: none;
+}
+.origins .locationReport small {
+  font-family: Alegreya, Georgia, serif;
+  text-transform: none;
+  letter-spacing: normal;
 }

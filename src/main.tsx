@@ -54,7 +54,19 @@ import '@fontsource/alegreya/latin-400.css'
 import './style.css'
 import { Scene } from './Scene'
 import { Wheat } from 'lucide-react'
-import { profiles, goods, value, work, forecast, wall, protectedBy, landInfo, gates, output } from './economy'
+import {
+  caravanPeriod,
+  profiles,
+  goods,
+  value,
+  work,
+  forecast,
+  wall,
+  protectedBy,
+  landInfo,
+  gates,
+  output,
+} from './economy'
 import { yieldInfo, Builder, Town, Atlas, ToolTray, rotate, landMap, selectTool } from './Planning'
 import { defenders, stats, lot, decode, served, connected, zones } from './world'
 import './planning.css'
@@ -447,9 +459,9 @@ function Guide() {
         button to advance time.
       </p>
       <p>
-        Choose a crown to see its territories and allies. Visit its court to negotiate protection for 20 gold
-        per minute. Send scouts to reveal local powers and estimate their armies. Attacking a stronghold means
-        defeating its reserves before the keep can fall.
+        Choose a crown to see its territories and allies. In new realms, courts within 440 m can offer
+        protection for 20 gold per minute. Send scouts to reveal local powers and estimate their armies.
+        Attacking a stronghold means defeating its reserves before the keep can fall.
       </p>
       <h3>Land and construction</h3>
       <p>
@@ -457,7 +469,8 @@ function Guide() {
         to form corners or paint rectangular housing, trade and craft zones. R turns a wall. Select an
         existing wall to rotate it. Fit a gate into a straight wall or any road on your land under Defence.
         Click it to open or close. An open gate allows trade and risks infiltration. Watchtowers help.
-        Prolonged closure hurts morale, income and alliances.
+        Prolonged closure hurts morale, income and alliances. Troops seek openings and can batter a shut gate.
+        Only catapults and cannons can breach walls in combat. Leave space for them in crowded streets.
       </p>
       <h3>Growing a town</h3>
       <p>
@@ -482,7 +495,8 @@ function Guide() {
       </p>
       <p>
         Check Events for forecasts. Cover buildings with wells against fire, ditches against floods and
-        shelters against storms and quakes. Click a damaged building to repair.
+        shelters against storms and quakes. Click a damaged building to repair. Clear rubble in Lord view
+        within a minute to recover stone. Loose rubble never blocks movement.
       </p>
       <h3>Diplomacy</h3>
       <p>
@@ -517,7 +531,7 @@ function Route({ j, f }: { j?: number; f?: Fort }) {
     route = f ? f.court.routes[i] : v.stock.routes[j!]
   return (
     <>
-      <label>Export every 30s</label>
+      <label>Export every {caravanPeriod(s.w, v, f ?? s.w.v[j!])}s</label>
       <select
         aria-label={'Export to ' + (f?.name ?? s.w.v[j!].name)}
         value={route || ''}
@@ -1152,6 +1166,11 @@ function HUD() {
         <div>
           Day {1 + Math.floor(w.time / 180)} · {w.news}
         </div>
+        {!s.hero && w.rocks.some((t) => t.owner === i) && (
+          <button onClick={() => cmd('clearDebris')}>
+            Clear rubble · +{Math.ceil(w.rocks.filter((t) => t.owner === i).length / 3)} stone
+          </button>
+        )}
         {v.demand && (
           <button
             onClick={() => {

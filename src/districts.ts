@@ -1,4 +1,4 @@
-import { type Fort, type Building, type Kind, type Point, decode, lot, rng } from './world.ts'
+import { type Fort, type Building, type Kind, type Point, decode, key, lot, rng } from './world.ts'
 
 // Deterministic scenery, shared by the renderer, physics, and the grid used for pathfinding.
 // Saves and peer updates carry borders and census figures instead of thousands of houses.
@@ -17,7 +17,18 @@ export function districts(f: Fort, stores: Building[]) {
   const plots = new Set(c.plots)
   function add(p: Point, kind: Kind, tier = 1, turn = false) {
     if (!plots.has(lot(p)) || Math.abs(p.x) < 5) return
-    sites.push({ x: p.x, z: p.z, kind, owner: -1, tier, hp: 100, scenery: true, turn, open: kind === 'Gate' })
+    sites.push({
+      x: p.x,
+      z: p.z,
+      kind,
+      owner: -1,
+      tier,
+      hp: kind === 'Wall' ? (f.breaches?.[key(p)] ?? 100) : 100,
+      district: f.id,
+      scenery: true,
+      turn,
+      open: kind === 'Gate',
+    })
   }
   const boulevard = f.x > 0 ? 5 : 4
   for (let dx = -size; dx <= size; dx++)

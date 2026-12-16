@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Castle, Crown, X, Compass } from 'lucide-react'
 import { s, cmd, center, update } from './session'
 import { known } from './frontier'
-import { title, sovereign, administration } from './realms'
+import { title, sovereign, administration, inReach, radiusOfProtection } from './realms'
 import { colors, decode, type Fort, stats, distance } from './world'
 
 function plots(count: number) {
@@ -31,6 +31,8 @@ export function Patron({ f }: { f: Fort }) {
     (v.patron && v.patron !== f.id)
   )
     return null
+  if (!v.patron && !inReach(s.w, v, f))
+    return <p>Outside the {radiusOfProtection} m protection range of this capital.</p>
   return (
     <div className="charter">
       <label>{f.name}</label>

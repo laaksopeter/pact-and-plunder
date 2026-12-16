@@ -15,6 +15,13 @@ import {
 } from './world.ts'
 import { enemies } from './economy.ts'
 
+export const radiusOfProtection = 440
+export const isRemote = (p: Point) => Math.max(Math.abs(p.x), Math.abs(p.z - 66)) >= 700
+export const onTradeRoad = (p: Point) => Math.max(Math.abs(p.x), Math.abs(p.z - 66)) <= 198
+export const buffer = (w: World, p: Point) => (w.wide && isRemote(p) ? 200 : 90)
+export function inReach(w: World, p: Point, f: Fort) {
+  return !w.wide || distance(p, f) <= radiusOfProtection
+}
 export const ranks = ['Hamlet', 'Village', 'Town', 'City', 'Kingdom', 'Empire']
 const population = [30, 80, 200, 500, 1500, 5000, 9600],
   soldiers = [5, 12, 30, 75, 200, 600, 1250]
@@ -93,7 +100,7 @@ export function discovered(w: World, f: Fort) {
     w.forts[f.id] = f
     return
   }
-  if (!eligible(w, f) || w.v.some((v) => distance(v, f) < 90)) return
+  if (!eligible(w, f) || w.v.some((v) => distance(v, f) < buffer(w, v))) return
   seat(w, f, Math.floor(rng(w.seed + 'frontier', f.x, f.z)() * 3))
 }
 function seat(w: World, f: Fort, rank: number, count?: number) {
@@ -137,6 +144,15 @@ function seat(w: World, f: Fort, rank: number, count?: number) {
     if (pending[i + 1]) claim(w, f, key(pending[i + 1]))
   }
 }
+export const capitals = [
+  [-11, 3, 5, 'Veyr'],
+  [11, 0, 5, 'Solenne'],
+  [-2, -9, 4, 'Alderreach'],
+  [2, 12, 4, 'Dawnmere'],
+  [5, -6, 3, 'Harrow'],
+  [-5, 9, 3, 'Cairn'],
+] as const
+
 // Establish the great powers first. Smaller seats fill gaps around them and leave the founding valley open.
 export function found(w: World) {
   const initial = Object.values(w.forts)
@@ -144,16 +160,7 @@ export function found(w: World) {
   w.chronicle = []
   w.forts = {}
   const majors: Fort[] = []
-  for (const [n, [x, z, rank, name]] of (
-    [
-      [-11, 3, 5, 'Veyr'],
-      [11, 0, 5, 'Solenne'],
-      [-2, -9, 4, 'Alderreach'],
-      [2, 12, 4, 'Dawnmere'],
-      [5, -6, 3, 'Harrow'],
-      [-5, 9, 3, 'Cairn'],
-    ] as const
-  ).entries()) {
+  for (const [n, [x, z, rank, name]] of capitals.entries()) {
     const f = frontier('age:' + w.seed, x, z)!
     seat(w, f, rank)
     f.name = name + ' ' + ranks[rank]
@@ -165,7 +172,7 @@ export function found(w: World) {
   )
   let n = 0
   for (const f of others) {
-    if (!eligible(w, f) || w.v.some((v) => distance(v, f) < 90)) continue
+    if (!eligible(w, f) || w.v.some((v) => distance(v, f) < buffer(w, v))) continue
     const rank = [0, 1, 0, 2, 1, 2, 0, 3][n++ % 8]
     seat(w, f, rank)
   }
@@ -299,7 +306,7 @@ export function politics(w: World, onFall: (f: Fort, alive: boolean) => void) {
   for (const [i, v] of w.v.entries()) {
     if (w.time === 120 && !v.patron) {
       const patron = courts
-        .filter((f) => f.status === 'Active' && f.crown!.rank >= 4 && !enemies(f, i))
+        .filter((f) => f.status === 'Active' && f.crown!.rank >= 4 && !enemies(f, i) && inReach(w, v, f))
         .sort((a, b) => distance(v, a) - distance(v, b))[0]
       if (patron) {
         v.offer = patron.id
@@ -319,6 +326,7 @@ export function pledge(w: World, i: number, f: Fort, accept: boolean) {
     if (v.offer === f.id) delete v.offer
     return notify(w, 'Your court remains independent.')
   }
+  if (!inReach(w, v, f)) return notify(w, 'Too far from the capital for protection')
   if (v.patron || !f.crown || f.crown.rank < 4 || f.status !== 'Active' || enemies(f, i) || v.gold < 20)
     return
   v.patron = f.id

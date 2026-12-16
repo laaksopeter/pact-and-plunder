@@ -1,3 +1,4 @@
+import { sentries } from './crowd'
 import { known } from './frontier'
 import { region } from './economy'
 import * as T from 'three'
@@ -8,6 +9,8 @@ const stone = '#bfa991',
   wood = '#835037',
   gold = '#ffbf51',
   red = '#b53122'
+// Sample world coordinates so the ripples continue across bends and tile boundaries.
+export const tide = { value: 0 }
 const mats = new Map<string, T.MeshStandardMaterial>()
 function material(key: string) {
   if (!mats.has(key)) {
@@ -29,16 +32,41 @@ function material(key: string) {
         opacity: key === 'shadow' ? 0.32 : 1,
         depthWrite: key !== 'shadow',
         flatShading: true,
-        roughness: 0.96,
-        map,
+        roughness: key === 'water' ? 0.36 : 0.96,
+        map: key === 'water' ? null : map,
         emissive: key === 'lit' ? '#ff9423' : '#000',
         emissiveIntensity: 1.4,
       }),
     )
+    if (key === 'water')
+      mats.get(key)!.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = tide
+        shader.vertexShader =
+          'varying vec2 vFlow;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            '#include <begin_vertex>\n vFlow=(modelMatrix*instanceMatrix*vec4(position,1.)).xz;',
+          )
+        shader.fragmentShader =
+          'uniform float uTime; varying vec2 vFlow;\n' +
+          shader.fragmentShader.replace(
+            '#include <color_fragment>',
+            `
+        #include <color_fragment>
+        vec2 uvW = vFlow * vec2(2.9, 7.8);
+        float roll = sin(uvW.x + sin(uvW.y*0.68) + uTime * 0.73);
+        float wave = cos(uvW.y + 0.67 * roll + uTime) + 0.44 * sin(uvW.x * 1.6 - uvW.y * 0.65 - uTime * 1.1);
+        float sheen = smoothstep(1.23,1.44,wave) * smoothstep(-0.16,0.7,roll);
+        diffuseColor.rgb *= 1.0 + 0.08 * roll + 0.1 * wave;
+        diffuseColor.rgb += vec3(0.21,0.35,0.31)*sheen;
+      `,
+          )
+      }
   }
   return mats.get(key)!
 }
 const shapes = {
+  water: new T.BoxGeometry(),
   shadow: new T.CylinderGeometry(0.5, 0.5, 1, 9),
   box: new T.BoxGeometry(),
   lit: new T.BoxGeometry(),
@@ -94,19 +122,40 @@ export class Batch {
           mesh.setMatrixAt(i, m)
           mesh.setColorAt(i, c)
         })
+        mesh.castShadow = key !== 'shadow' && key !== 'lit' && key !== 'water'
+        mesh.receiveShadow = key !== 'shadow' && key !== 'lit'
         group.add(mesh)
       }
     }
     return group
   }
   tree(x: number, y: number, z: number, h: number, n = 0) {
-    this.add('shadow', '#1b2020', x + h * 0.15, y + 0.022, z - h * 0.08, h * 0.84, 0.025, h * 0.53, 0.37)
+    this.add('shadow', '#21342e', x, y + 0.022, z, h * 0.59, 0.022, h * 0.48, 0.37)
     this.add('box', '#52372b', x, y + h * 0.25, z, h * 0.092, h * 0.5, h * 0.09)
     const palette = [
       ['#143735', '#205047', '#3a6650'],
       ['#203c39', '#315744', '#588052'],
       ['#743a1e', '#bf5a21', '#e69732'],
     ]
+    if (n === 2 || Math.sin(x * 71 + z * 39) > 0.87) {
+      const leaves = n === 2 ? ['#b6481c', '#d97624', '#ffb338'] : ['#3e6b43', '#62903c', '#98b645']
+      for (let k = 0; k < 3; k++) {
+        const dx = k === 2 ? 0 : k ? 0.17 : -0.17
+        this.add(
+          'rock',
+          leaves[k],
+          x + dx * h,
+          y + h * (0.52 + 0.12 * k),
+          z + dx * h * 0.38,
+          h * 0.64,
+          h * 0.69,
+          h * 0.65,
+          k,
+          dx,
+        )
+      }
+      return
+    }
     const p = palette[n % 3]
     for (let k = 0; k < 3; k++)
       this.add(
@@ -191,6 +240,30 @@ export class Batch {
         turn ? a : 0.45,
       )
     }
+    for (const q of [0.5, 0.92])
+      this.add(
+        'box',
+        q > 0.8 ? '#dfcdb3' : '#a49485',
+        x,
+        y + h * q,
+        z,
+        turn ? 0.57 : l,
+        0.13,
+        turn ? l : 0.57,
+      )
+    for (const side of [-1, 1]) {
+      const d = side * l * 0.25
+      this.add(
+        'box',
+        '#a3907d',
+        x + (turn ? 0 : d),
+        y + 0.75,
+        z + (turn ? d : 0),
+        turn ? 0.46 : 0.48,
+        0.2,
+        turn ? 0.48 : 0.46,
+      )
+    }
     this.add('box', '#8b7c71', x, y + 0.25, z, turn ? 0.55 : l, 0.5, turn ? l : 0.55)
   }
   house(x: number, y: number, z: number, s: number, t = 1, craft = false, tiles?: string) {
@@ -210,6 +283,25 @@ export class Batch {
     a('box', wood, x, y + h + 0.31 * s, z, 0.84 * s, 0.84 * s, 1.19 * s, 0, Math.PI / 4)
     a('box', dark, x, y + 0.55 * s, z + 0.65 * s, 0.52 * s, 1.1 * s, 0.08 * s)
     a('box', '#856559', x + 0.41 * s, y + h + 0.59 * s, z - 0.28 * s, 0.23 * s, 0.95 * s, 0.26 * s)
+    a('box', dark, x, y + h + 0.76 * s, z, 0.15 * s, 0.14 * s, 1.68 * s)
+    a('box', stone, x + 0.41 * s, y + h + 1.08 * s, z - 0.28 * s, 0.32 * s, 0.13 * s, 0.35 * s)
+    a('box', gold, x + 0.16 * s, y + 0.42 * s, z + 0.7 * s, 0.056 * s, 0.06 * s, 0.05 * s)
+    for (const q of [-1, 1]) {
+      a('box', wood, x + q * 0.38 * s, y + h * 0.59, z + 0.66 * s, 0.035 * s, 0.28 * s, 0.045 * s)
+      a('box', dark, x + q * 0.42 * s, y + h * 0.59 - 0.15 * s, z + 0.66 * s, 0.34 * s, 0.06 * s, 0.1 * s)
+      a(
+        'box',
+        wood,
+        x + q * 0.47 * s,
+        y + h + 0.3 * s,
+        z + 0.79 * s,
+        1.23 * s,
+        0.11 * s,
+        0.09 * s,
+        0,
+        -q * 0.72,
+      )
+    }
     if (t === 3) this.flag(x, y + h + 0.8 * s, z, 1.2 * s)
   }
   person(x: number, y: number, z: number, c: string) {
@@ -412,8 +504,8 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
     for (let z = z0; z < z0 + 48; z += 2) {
       const y = terrain(seed, x, z),
         t = new T.Color(
-          y < 0.6 ? '#b19c6d' : y > 5 ? '#776f64' : y > 2 ? '#576c42' : '#84934f',
-        ).multiplyScalar(0.86 + r() * 0.23)
+          y < 0.6 ? '#b19c6d' : y > 5 ? '#776f64' : y > 2 ? '#596f48' : '#88a65d',
+        ).multiplyScalar(0.95 + r() * 0.09)
       for (const [a, c] of [
         [0, 0],
         [0, 2],
@@ -423,7 +515,9 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
         [2, 2],
       ]) {
         pos.push(x + a, terrain(seed, x + a, z + c), z + c)
-        col.push(t.r, t.g, t.b)
+        const patch =
+          Math.sin((x + a) * 0.68 + Math.sin((z + c) * 0.58)) + Math.cos((z + c) * 0.24 + (x + a) * 0.18)
+        col.push(t.r * (1 + 0.14 * patch), t.g * (1 + 0.071 * patch), t.b * (1 - 0.026 * patch))
       }
       if (y < 0.1) b.add('box', '#689da1', x + r(), 0.03, z, 1.24, 0.012, 0.09)
       if (y < 1) continue
@@ -446,12 +540,23 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
       if (chance < trees) b.tree(x + dx, y, z + dz, h, type < 0.12 ? 2 : type < 0.5 ? 0 : 1)
       else if (chance < trees + (['Highlands', 'Mountains'].includes(area) ? 0.09 : 0.024))
         b.add('rock', '#7c796d', x + dx, y, z + dz, 1 + dx, y > 1 ? 1.5 : 0.8, 1 + dz)
+      else if (chance > 0.956 && y < 2) {
+        for (let n = 0; n < 3; n++) {
+          const xx = x + dx + n * 0.21,
+            zz = z + dz + Math.cos(n + x) * 0.2
+          b.add('pine', '#65933f', xx, y + 0.1, zz, 0.18, 0.35, 0.2, 0, n * 0.3 - 0.28)
+          if (type < 0.51)
+            b.add('rock', type < 0.2 ? '#fff3c4' : '#f0b940', xx + 0.04, y + 0.22, zz, 0.14, 0.11, 0.14)
+        }
+      }
     }
   geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
   geo.setAttribute('color', new T.Float32BufferAttribute(col, 3))
   geo.computeVertexNormals()
   const group = b.group(24)
-  group.add(new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, flatShading: true })))
+  const ground = new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, flatShading: true }))
+  ground.receiveShadow = true
+  group.add(ground)
   return group
 }
 export function town(w: World, center: Point, seat = 0) {
@@ -463,6 +568,28 @@ export function town(w: World, center: Point, seat = 0) {
   const cities = capitals.flatMap((f) =>
     cottages(f).filter((t) => Math.hypot(t.x - center.x, t.z - center.z) < 112),
   )
+  const channels = new Set(
+    w.buildings
+      .filter((a) => a.hp && ['Moat', 'Canal', 'Drawbridge'].includes(a.kind))
+      .map((a) => a.x + ',' + a.z),
+  )
+  function rubble(x: number, y: number, z: number) {
+    const r = rng('debris', x, z)
+    for (let i = 0; i < 9; i++) {
+      const size = 0.17 + r() * 0.45
+      b.add(
+        'rock',
+        i % 2 ? '#978475' : '#665d52',
+        x + (r() - 0.5) * 1.9,
+        y + size * 0.13,
+        z + (r() - 0.5) * 1.8,
+        size,
+        size * 0.5,
+        size * 0.8,
+        i,
+      )
+    }
+  }
   for (const a of [...w.buildings, ...cities]) {
     const { x, z, tier: t, kind: k } = a,
       y = height(x, z),
@@ -484,7 +611,7 @@ export function town(w: World, center: Point, seat = 0) {
       continue
     }
     if (!a.hp) {
-      b.add('rock', '#65534b', x, y, z, 2, 0.9, 1.7)
+      rubble(x, y, z)
       continue
     }
     if (k === 'Road') {
@@ -565,31 +692,83 @@ export function town(w: World, center: Point, seat = 0) {
           )
       for (const q of [-1.38, 1.38]) b.add('box', wood, x, y + 0.28, z + q, 3, 0.12, 0.1)
     } else if (k === 'Moat' || k === 'Canal' || k === 'Drawbridge') {
-      b.add('box', k === 'Canal' ? '#318694' : '#236575', x, y + 0.046, z, 3, 0.11, 3)
-      for (const side of [-1, 1]) {
-        b.add('box', '#86c9bd', x + side * 0.55, y + 0.11, z + 0.52 * side, 0.58, 0.015, 0.08)
-        if (k === 'Drawbridge') {
+      b.add('water', k === 'Canal' ? '#288b98' : '#19677b', x, y + 0.045, z, 3, 0.1, 3)
+      const r = rng('rushes', x, z)
+      for (const [dx, dz] of [
+        [0, 1],
+        [0, -1],
+        [1, 0],
+        [-1, 0],
+      ]) {
+        if (channels.has(x + dx * 3 + ',' + (z + dz * 3))) continue
+        if (k === 'Canal' && height(x + dx * 3, z + dz * 3) < 0.4) {
+          b.add('water', '#318694', x + dx * 1.86, y - 0.48, z + dz * 1.86, dx ? 0.8 : 3, 1.15, dz ? 0.8 : 3)
+          continue
+        }
+        if (k === 'Drawbridge' && (a.turn ? dx : dz)) continue
+        // Exposed banks only. A joining channel or bridge leaves the water uninterrupted.
+        const bx = (d: number, t = 0) => x + dx * d + dz * t,
+          bz = (d: number, t = 0) => z + dz * d - dx * t
+        b.add('water', '#278e94', bx(1.17), y + 0.058, bz(1.17), dx ? 0.66 : 3, 0.09, dz ? 0.66 : 3)
+        b.add('water', '#63b7aa', bx(1.28), y + 0.07, bz(1.28), dx ? 0.37 : 3, 0.08, dz ? 0.37 : 3)
+        b.add('box', '#635c53', bx(1.39), y + 0.118, bz(1.39), dx ? 0.28 : 3, 0.27, dz ? 0.28 : 3)
+        for (let n = -2; n <= 2; n++) {
+          const t = n * 0.6
           b.add(
-            'shaft',
-            wood,
-            x + (a.turn ? 0 : side * 1.27),
-            y + 0.92,
-            z + (a.turn ? side * 1.27 : 0),
-            0.21,
-            1.84,
-            0.21,
+            'box',
+            ['#a29078', '#c8b99a', '#ad9e8a'][Math.floor(r() * 3)],
+            bx(1.385, t),
+            y + 0.25 + r() * 0.035,
+            bz(1.385, t),
+            dx ? 0.36 : 0.581,
+            0.22,
+            dz ? 0.36 : 0.581,
+            0,
+            r() * 0.05,
           )
+          if (r() < 0.26) {
+            for (let q = -1; q <= 1; q++)
+              b.add(
+                'pine',
+                q ? '#64853d' : '#a2b743',
+                bx(1.13, t + q * 0.08),
+                y + 0.27,
+                bz(1.13, t + q * 0.08),
+                0.095,
+                0.33 + r() * 0.41,
+                0.11,
+                0,
+                q * 0.35,
+              )
+          } else if (r() < 0.15) {
+            b.add('shaft', '#608b49', bx(0.83, t), y + 0.127, bz(0.83, t), 0.34, 0.03, 0.29)
+            b.add('shaft', '#9bb458', bx(0.62, t - 0.16), y + 0.121, bz(0.62, t - 0.16), 0.21, 0.026, 0.19)
+            b.add('rock', '#ffdfbd', bx(0.83, t), y + 0.18, bz(0.83, t), 0.14, 0.12, 0.15)
+          }
         }
       }
-      if (k === 'Canal')
-        for (const [dx, dz] of [
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ]) {
-          if (height(x + dx * 3, z + dz * 3) < 0.4)
-            b.add('box', '#318694', x + dx * 1.86, y - 0.48, z + dz * 1.86, dx ? 0.8 : 3, 1.16, dz ? 0.8 : 3)
+      if (k === 'Drawbridge')
+        for (const side of [-1, 1]) {
+          const dx = a.turn ? 0 : side * 1.23,
+            dz = a.turn ? side * 1.23 : 0
+          for (const offset of [-1.29, 1.29]) {
+            const bx = x + dx + (a.turn ? offset : 0),
+              bz = z + dz + (a.turn ? 0 : offset)
+            b.add('shaft', wood, bx, y + 0.64, bz, 0.22, 1.28, 0.22)
+            for (const q of [0.36, 1.12]) b.add('shaft', slate, bx, y + q, bz, 0.26, 0.12, 0.26)
+            b.add('shaft', gold, bx, y + 1.3, bz, 0.22, 0.06, 0.22)
+          }
+          b.add('box', dark, x + dx, y + 0.94, z + dz, a.turn ? 2.62 : 0.095, 0.1, a.turn ? 0.095 : 2.62)
+          b.add(
+            'box',
+            slate,
+            x + dx * 0.87,
+            y + (a.open ? 0.25 : 1.62),
+            z + dz * 0.87,
+            a.turn && a.open ? 3 : 0.13,
+            a.open ? 0.07 : 3,
+            !a.turn && a.open ? 3 : 0.13,
+          )
         }
       if (k === 'Drawbridge')
         for (let n = -4; n <= 4; n++) {
@@ -741,7 +920,7 @@ export function town(w: World, center: Point, seat = 0) {
             ]
           : undefined
       b.house(x, y, z, 1.48, t, k === 'Workshop' || k === 'Smithy', roof)
-      if (k === 'Market' && a.scenery) b.person(x + 1.25, y, z + 1.3, c)
+      if (k === 'Market' && a.scenery) b.add('box', wood, x + 1.03, y + 0.27, z + 1, 0.59, 0.54, 0.53)
       if (k === 'Smithy') {
         b.add('box', '#534843', x + 0.68, y + 1.89, z - 0.51, 0.65, 3.78, 0.65)
         b.add('lit', '#ff752e', x + 0.68, y + 3.78, z - 0.51, 0.45, 0.08, 0.45)
@@ -770,6 +949,7 @@ export function town(w: World, center: Point, seat = 0) {
     }
     const c = f.owner < 0 ? (f.crown?.color ?? red) : colors[f.owner]
     const rank = f.crown?.rank ?? 0
+    for (const t of sentries(f, defenders(f))) b.person(t.x, y, t.z, c)
     if (rank >= 2) {
       const h = 2 + rank * 1.2
       b.add('box', stone, x, y + h * 0.5, z, 5.8, h, 5.8)
@@ -787,7 +967,6 @@ export function town(w: World, center: Point, seat = 0) {
       b.add('roof', slate, x, y + h + 1.3, z, 6.48, 2.7, 6.48)
       b.tower(x, y + h, z, rank + 0.8, 2.65, c)
       b.flag(x, y + h + rank + 4.8, z, 3.4, c)
-      if (!f.mustered) for (let j = -3; j <= 3; j++) if (j) b.person(x + j * 0.98, y, z + 4.5, c)
       continue
     }
     for (const dx of [-3, 3]) {
@@ -813,11 +992,8 @@ export function town(w: World, center: Point, seat = 0) {
     else b.house(x, y, z, 1.7, 2)
     b.flag(x, y + 3, z, 2, c)
     b.add('box', gold, x, y + 0.5, z + 2, 1.2, 0.83, 0.77)
-    if (f.status === 'Active' && !f.mustered)
-      for (let j = 0; j < Math.min(10, defenders(f)); j++)
-        b.person(x - 2 + (j % 5), y, z + 4 + Math.floor(j / 5), c)
     if (f.status === 'Annexed') b.cart(x - 4, y, z + 1)
   }
-  for (const p of w.rocks) b.add('rock', '#665e53', p.x, height(p.x, p.z) + 0.3, p.z, 2, 2, 2)
+  for (const p of w.rocks) rubble(p.x, height(p.x, p.z), p.z)
   return b.group(30)
 }

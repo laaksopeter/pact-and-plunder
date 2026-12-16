@@ -110,6 +110,7 @@ export function protectedBy(w: World, p: Point, owner: number, kind: string) {
 const regions = new Map<string, string>()
 export function region(seed: string, p: Point) {
   const original = seed
+  if (seed.startsWith('marches:')) seed = seed.slice(8)
   if (seed.startsWith('age:')) seed = seed.slice(4)
   const q = parcel(p),
     id = original + '|' + key(q)
@@ -320,6 +321,11 @@ function shipment(w: World, i: number, good: Good, other?: Village, c?: Court) {
   s.shipments++
   s.report = 'Sold ' + n + ' ' + good + ' to ' + (other?.name || c?.lord) + ' · +' + price + ' gold'
 }
+export function caravanPeriod(w: World, a: Point, b: Point) {
+  if (!w.wide) return 30
+  const d = distance(a, b)
+  return d > 800 ? 90 : d > 440 ? 60 : 30
+}
 function border(w: World, i: number) {
   const v = w.v[i],
     s = v.stock,
@@ -338,13 +344,15 @@ function border(w: World, i: number) {
         }
       }
       const good = s.routes[j]
-      if (canTrade && !blocked && good && market(w, j)) shipment(w, i, good, other)
+      if (canTrade && !blocked && good && market(w, j) && w.time % caravanPeriod(w, v, other) === 0)
+        shipment(w, i, good, other)
     }
   for (const f of Object.values(w.forts)) {
     if (f.status !== 'Active') continue
     const c = f.court,
       good = c.routes[i]
-    if (canTrade && good && !enemies(f, i)) shipment(w, i, good, undefined, c)
+    if (canTrade && good && !enemies(f, i) && w.time % caravanPeriod(w, v, f) === 0)
+      shipment(w, i, good, undefined, c)
     if (!open && (good || c.ties[i] === 'Allied')) {
       c.trust[i] = Math.max(-20, (c.trust[i] ?? 0) - 8)
       if (c.ties[i] === 'Allied' && c.trust[i] < 0) {
