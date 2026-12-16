@@ -1,3 +1,5 @@
+import { pending, bearing } from './raids'
+import { tower } from './ramparts'
 import { Party, Direct, Campaigns } from './Party'
 import { reserved } from './session'
 import { courts, Powers, Lineage, Place, Subjects, courtView } from './Politics'
@@ -729,16 +731,24 @@ function Inspector({ p }: { p: Point }) {
           </button>
           <p>
             {b.open
-              ? 'Caravans can enter. Watchtowers within 26 m reduce infiltration.'
+              ? 'Caravans can enter. Watchtowers within 26 m and guard towers within 16 m reduce infiltration.'
               : 'Closed to traffic. Closing every gate halts trade and erodes trust every 30s.'}{' '}
             Closed gates lower morale and taxes.
           </p>
         </>
       )}
-      {b.owner === i && wall(b) && b.tier === 1 && (
+      {b.owner === i && (wall(b) || tower(b.kind)) && b.hp > 0 && b.tier === 1 && (
         <button className="wide" disabled={w.v[i].stock.stone < 4} onClick={() => cmd('reinforce', p)}>
           Reinforce · 4 stone
         </button>
+      )}
+      {tower(b.kind) && b.hp > 0 && (
+        <p className="note">
+          {b.kind === 'Watchtower' ? '26 m · 20 damage per second' : '16 m · 36 damage per second'} ·{' '}
+          {b.links
+            ? 'Joined to ramparts · resists ordinary attacks'
+            : 'Drag walls to this tower to connect it.'}
+        </p>
       )}
       {b.corner && <p>Corner tower · joins adjacent walls automatically.</p>}
       {work.includes(b.kind) && (
@@ -769,7 +779,7 @@ function Inspector({ p }: { p: Point }) {
           {b.tier < 3 && <p>Grand Guild requires 2 stone · {w.v[b.owner].stock.stone} stored</p>}
           {requirements(w, b).map((met, i) => (
             <p key={i}>
-              {met ? '✓' : '○'} {['Road access', 'Well', 'Market', 'Watchtower'][i]}
+              {met ? '✓' : '○'} {['Road access', 'Well', 'Market', 'Tower coverage'][i]}
             </p>
           ))}
         </>
@@ -791,13 +801,14 @@ function Inspector({ p }: { p: Point }) {
         (b.public && b.kind === 'Road' && w.land[lot(b)] === i)) && (
         <button
           className="wide"
+          disabled={!!(b.hp && b.fleet?.length)}
           onClick={() => {
             cmd('build', { ...p, value: 'Remove' })
             panel('')
           }}
         >
           <Pickaxe />
-          Remove
+          {b.hp && b.fleet?.length ? 'Retire ships to remove' : 'Remove'}
         </button>
       )}
       {b.kind === 'Keep' && b.owner === i && (
@@ -978,13 +989,28 @@ function Contents() {
       return (
         <>
           <p className="note">
-            Next · {forecast(w).kind} at {w.v[forecast(w).i].name} in {forecast(w).in}s
+            Weather · {forecast(w).kind} at {w.v[forecast(w).i].name} in {forecast(w).in}s
           </p>
           <p>
             Wells stop fire within 20 m. Ditches protect crops and riverbanks within 10 m. Shelters protect
             buildings from storms and quakes within 24 m.
           </p>
-          {v.stock.alarm && <p className="note">{v.stock.alarm}</p>}
+          {v.stock.alarm && v.stock.alarm !== v.raidLog?.[0]?.message && (
+            <p className="note">{v.stock.alarm}</p>
+          )}
+          <label>Border reports</label>
+          {v.raidLog?.length ? (
+            v.raidLog.map((entry, n) => (
+              <p key={n} className="note">
+                Day {1 + Math.floor(entry.at / 180)} · {entry.message}
+              </p>
+            ))
+          ) : (
+            <p>
+              No raids reported. A truce can stop a raid before it reaches your lands. Close an exposed gate
+              to stop an infiltrator.
+            </p>
+          )}
           <div className="row equal">
             {['Well', 'Ditch', 'Shelter'].map((k) => (
               <button key={k} onClick={() => selectTool(k)}>
@@ -1058,6 +1084,42 @@ function PauseMenu() {
         </button>
       </section>
     </div>
+  )
+}
+function RaidWarning({ seat }: { seat: number }) {
+  const w = s.w,
+    v = w.v[seat],
+    plan = pending(v)
+  if (!plan) return null
+  const gate = 'gate' in plan ? plan.gate : undefined
+  const f = 'id' in plan ? w.forts[plan.id] : undefined
+  const own = seat === s.seat
+  const time = plan.at - w.time
+  return (
+    <button
+      className="raidWarning"
+      onClick={() => {
+        if (s.hero) toggleHero()
+        if (!own) return center(v)
+        if (gate) {
+          center(gate)
+          s.selection = { ...gate }
+          update()
+        } else if (f) viewFort(f)
+      }}
+    >
+      <strong>
+        {gate ? 'Infiltration' : f?.name} · {time > 0 ? time + 's' : 'Pending'}
+      </strong>
+      <span>
+        {!own ? v.name + ' · ' : ''}
+        {plan.reason}
+      </span>
+      <small>
+        {gate ? 'Gate ' + gate.x + ', ' + gate.z : f ? bearing(v, f) : ''}
+        {own ? (gate ? ' · Inspect to close' : ' · Visit court for a truce') : ''}
+      </small>
+    </button>
   )
 }
 function HUD() {
@@ -1188,11 +1250,9 @@ function HUD() {
             Restitution · {v.demand.gold} gold · {v.demand.due - w.time}s · {s.hero ? 'V then ' : ''}Frontier
           </button>
         )}
-        {v.reprisal && (
-          <div>
-            Retaliation · {w.forts[v.reprisal.id]?.name} · {Math.max(0, v.reprisal.at - w.time)}s
-          </div>
-        )}
+        {w.v.map((_, seat) => (
+          <RaidWarning key={seat} seat={seat} />
+        ))}
         {v.offer && w.forts[v.offer]?.status === 'Active' && !s.hero && (
           <button onClick={() => panel('Frontier')}>Offer of protection</button>
         )}
@@ -1212,8 +1272,8 @@ function HUD() {
           .filter((e, i, a) => a.findIndex((t) => t.owner === e.owner && t.kind === e.kind) === i)
           .slice(0, 3)
           .map((e, k) => (
-            <button key={k} onClick={() => center(e)}>
-              {e.kind} · {w.v[e.owner].name} · {e.end - w.time}s
+            <button key={k} className={e.source ? 'raidWarning' : ''} onClick={() => center(e)}>
+              {e.kind} · {w.v[e.owner].name} · {e.end - w.time}s{e.source && <span>{e.source}</span>}
             </button>
           ))}
         {f && !s.hero && <button onClick={() => viewFort(f)}>Decide fate · {f.name}</button>}

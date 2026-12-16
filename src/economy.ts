@@ -1,3 +1,6 @@
+import { atRisk, warn, watch } from './raids.ts'
+import { connectRamparts } from './ramparts.ts'
+export { wall } from './ramparts.ts'
 import { geography, tidal } from './geography.ts'
 import { develop, threshold, renown } from './frontier.ts'
 import {
@@ -13,7 +16,7 @@ import {
   stats,
   notify,
   key,
-  act,
+  defenders,
   mapSeed,
   terrain,
   parcel,
@@ -24,7 +27,13 @@ export const goods = ['food', 'stone', 'ore', 'arms', 'cloth', 'timber'] as cons
 export type Good = (typeof goods)[number]
 export const value = { food: 2, stone: 4, ore: 5, arms: 12, cloth: 8, timber: 3 }
 export const work = ['Farm', 'Mill', 'Quarry', 'Mine', 'Smithy', 'Weaver', 'Woodlot']
-export const protection: Record<string, number> = { Well: 20, Ditch: 10, Shelter: 24, Watchtower: 26 }
+export const protection: Record<string, number> = {
+  Well: 20,
+  Ditch: 10,
+  Shelter: 24,
+  Watchtower: 26,
+  'Guard Tower': 16,
+}
 export const profiles = {
   Mercantile: { need: 20, aggression: 0, offer: 'cloth' },
   Hospitable: { need: 10, aggression: 0, offer: 'food' },
@@ -84,14 +93,8 @@ export function initialize(w: World) {
   for (const f of Object.values(w.forts)) f.court ??= council(w.seed, f, f.max)
   joinWalls(w)
 }
-export const wall = (b: Building) => b.kind === 'Wall' || b.kind === 'Gate'
 export function joinWalls(w: World) {
-  const map = new Map(w.buildings.filter((b) => b.hp && wall(b)).map((b) => [key(b), b]))
-  for (const b of w.buildings)
-    if (b.kind === 'Wall') {
-      const side = (x: number, z: number) => map.get(key({ x: b.x + x, z: b.z + z }))?.owner === b.owner
-      b.corner = !!b.hp && (side(3, 0) || side(-3, 0)) && (side(0, 3) || side(0, -3))
-    }
+  connectRamparts(w.buildings)
 }
 export function gates(w: World, i: number) {
   const all = w.buildings.filter((b) => b.owner === i && b.kind === 'Gate' && b.hp)
@@ -402,68 +405,69 @@ export function councils(w: World) {
     const c = f.court
     develop(w, f)
     if (w.time % 90 !== 0 || c.cooldown > w.time) continue
-    const ix = w.v.map((v, i) => ({ i, d: distance(f, v) })).sort((a, b) => a.d - b.d)[0]
-    if (ix.d > 190) continue
+    if (f.mustered || !defenders(f)) continue
+    const ix = w.v
+      .map((v, i) => ({ i, d: distance(f, v) }))
+      .filter(({ i, d }) => d <= 190 && c.ties[i] !== 'Allied' && w.v[i].patron !== f.id && atRisk(w, i))
+      .sort((a, b) => Number(enemies(f, b.i)) - Number(enemies(f, a.i)) || a.d - b.d)[0]
+    if (!ix) continue
     const i = ix.i,
       v = w.v[i],
       trust = c.trust[i] ?? 0
-    if (c.ties[i] === 'Allied' || v.patron === f.id) continue
-    const threat = w.units.filter((u) => u.owner === i && distance(u, v) < 35).length
+    const threat = w.units.filter((u) => u.hp > 0 && u.owner === i && distance(u, v) < 35).length
     const chance =
       (profiles[c.nature].aggression + Math.max(0, -(v.reputation ?? 0)) / 180) *
       Math.min(1.35, c.pop / 110) *
       Math.max(0.15, 1 - threat / 18) *
       Math.max(0, 1 - trust / 75) *
       (1 - (v.reputation ?? 0) / 85)
-    if (
-      w.time >= 180 &&
-      w.time >= (v.stock.raidAfter ?? 0) &&
-      (enemies(f, i) || r() < chance) &&
-      !w.events.some((e) => e.kind === 'Raid' && e.owner === i)
-    ) {
-      if (!enemies(f, i)) war(w, i, f, true)
-      c.cooldown = w.time + 270 + 2 * (v.reputation ?? 0)
-      act(w, i, { type: 'event', value: 'Raid' })
-      v.stock.alarm = c.lord + ' · ' + v.stock.alarm
-      notify(w, v.name + ' · ' + v.stock.alarm)
+    const hostile = enemies(f, i)
+    if (w.time >= 270 && (hostile || r() < chance)) {
+      const reason = hostile
+        ? 'Ongoing war'
+        : (c.grain ?? 40) < 20 && c.nature === 'Warlike'
+          ? 'Failing harvest · raiding for supplies'
+          : (v.reputation ?? 0) < 0
+            ? 'Your reputation has angered this court'
+            : trust < 0
+              ? 'Relations have soured'
+              : threat < 5
+                ? 'Lightly defended settlement'
+                : c.nature === 'Warlike'
+                  ? 'Warlike ruler seeking plunder'
+                  : 'Guarded ruler distrusts your growing settlement'
+      if (!hostile) war(w, i, f, true)
+      const at = w.time + (watch(w, i, v) ? 50 : 35)
+      c.cooldown = at + 270 + 2 * (v.reputation ?? 0)
+      warn(w, i, { id: f.id, at, reason })
     } else if (trust >= threshold(v, c) && c.ties[i] !== 'Hostile' && r() < 0.45) {
       v.stock.report = c.lord + ' seeks an alliance · open Frontier'
     }
   }
-  for (const [i, v] of w.v.entries()) {
+  for (const i of w.v.keys()) {
+    if (w.time < 270 || w.time % 90 || !atRisk(w, i)) continue
     const open = gates(w, i).all.filter((b) => b.open)
-    if (!open.length || w.time % 90 || r() > 0.22 || w.events.some((e) => e.owner === i && e.kind === 'Raid'))
-      continue
+    if (!open.length || r() > 0.22) continue
     const gate = open[Math.floor(r() * open.length)]
-    const watched = w.buildings.some(
-      (b) => b.kind === 'Watchtower' && b.hp && b.owner === i && distance(gate, b) <= protection.Watchtower,
-    )
-    if (watched && r() > 0.18) continue
-    const n = Math.min(v.gold, 25)
-    v.gold -= n
-    v.stock.visitors++
-    v.stock.alarm = 'Infiltration · lost ' + n + ' gold at ' + key(gate)
-    w.events.push({ kind: 'Raid', x: gate.x, z: gate.z, owner: i, end: w.time + 32 })
-    w.units.push({
-      owner: -1,
-      role: 'Raider',
-      enemy: i,
-      id: ++w.uid,
-      x: gate.x,
-      z: gate.z,
-      hp: 44,
-      target: { x: v.x, z: v.z },
+    if (watch(w, i, gate) && r() > 0.18) continue
+    warn(w, i, {
+      gate: { x: gate.x, z: gate.z },
+      at: w.time + 15,
+      reason: 'Infiltrator spotted at an open gate',
     })
-    notify(w, v.name + ' · ' + v.stock.alarm)
   }
 }
+
+const weather = ['Wildfire', 'Storm', 'Flood', 'Earthquake'] as const
+export const weatherInterval = 600
 export function forecast(w: World) {
-  const n = Math.floor(w.time / 155) + 1
-  const kinds = ['Raid', 'Wildfire', 'Storm', 'Flood', 'Earthquake'] as const
+  const slot = Math.floor(w.time / weatherInterval)
+  // Offset the cycle for each seat so every village sees all four hazards.
+  const n = Math.floor(slot / w.v.length) + (slot % w.v.length)
   return {
-    kind: kinds[(n - 1 + Math.floor((n - 1) / (5 * w.v.length))) % 5],
-    i: (n - 1) % w.v.length,
-    in: 155 * n - w.time,
+    kind: weather[n % weather.length],
+    i: slot % w.v.length,
+    in: (slot + 1) * weatherInterval - w.time,
   }
 }
 

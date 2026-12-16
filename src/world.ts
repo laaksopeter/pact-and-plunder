@@ -1,3 +1,6 @@
+import { commission, shipOrder, sail, type Ship } from './fleet.ts'
+import { type Warning, approach, bearing, recordRaid, respond } from './raids.ts'
+import { tower, masonry, directions, connectRamparts } from './ramparts.ts'
 import { rng, murmur } from './random.ts'
 export { rng, murmur } from './random.ts'
 import { geography, tidal, coastPoint, waterways } from './geography.ts'
@@ -23,13 +26,10 @@ import {
   blueprint,
   damageList,
   layouts,
-  launch,
   loot,
-  sail,
   troops,
   vaults,
   type Site,
-  type Ship,
   type Troop,
 } from './expansion.ts'
 import {
@@ -62,6 +62,7 @@ import {
   harvest,
   councils,
   forecast,
+  weatherInterval,
   fee,
   wall,
   joinWalls,
@@ -95,6 +96,7 @@ export const prices = {
   Market: 65,
   Well: 25,
   Watchtower: 70,
+  'Guard Tower': 110,
   Wall: 18,
   Outpost: 95,
   Bridge: 45,
@@ -110,6 +112,7 @@ export type Building = Point & {
   scenery?: boolean
   royal?: boolean
   corner?: boolean
+  links?: number
   open?: boolean
   paved?: boolean
   turn?: boolean
@@ -150,10 +153,12 @@ export type Unit = Point & {
   enemy: number
 }
 export type EventKind = 'Wildfire' | 'Flood' | 'Earthquake' | 'Raid' | 'Aid' | 'Storm'
-export type Hazard = Point & { kind: EventKind; end: number; owner: number }
+export type Hazard = Point & { kind: EventKind; end: number; owner: number; source?: string; court?: string }
 export type Village = Point & {
   reputation?: number
   demand?: Demand
+  warning?: Warning
+  raidLog?: { at: number; message: string }[]
   reprisal?: { id: string; at: number }
   scout?: number
   reports?: Record<string, Report>
@@ -589,8 +594,8 @@ export function requirements(w: World, b: Building, roads = connected(w, b.owner
             !t.planned &&
             t.hp > 0 &&
             t.owner === b.owner &&
-            t.kind === k &&
-            distance(t, b) <= [4.4, protection.Well, 15, protection.Watchtower][i],
+            (k === 'Watchtower' ? tower(t.kind) : t.kind === k) &&
+            distance(t, b) <= [4.4, protection.Well, 15, protection[t.kind]][i],
         ),
   )
 }
@@ -599,7 +604,7 @@ export function notify(w: World, msg: string, sound = 'horn') {
   w.seq++
   w.sound = sound
 }
-function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i]) {
+function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i], attacker?: Fort, reason?: string) {
   const v = w.v[i],
     r = rng(w.seed, w.time, w.seq)
   let { x, z } = p
@@ -668,6 +673,8 @@ function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i]) {
     }
   }
   if (kind === 'Raid') {
+    if (w.events.some((e) => e.kind === 'Raid' && e.owner === i))
+      return notify(w, 'A raid is already in progress', '')
     const ally = Object.values(w.forts).some((f) => f.status === 'Active' && f.court.ties[i] === 'Allied')
     // Small early villages need time to establish production and post guards.
     const m = stats(w, i)
@@ -683,20 +690,55 @@ function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i]) {
       ),
     )
     const aid = Math.min(power - 1, (ally && !gates(w, i).locked ? 2 : 0) + (v.patron ? 4 : 0))
-    const count = power - aid
+    const strength = attacker ? Math.min(power, defenders(attacker)) : power
+    const requested = Math.max(1, strength - aid)
+    const origin = attacker ?? { x: x - 100, z }
+    const group = approach(
+      w,
+      i,
+      origin,
+      requested,
+      (p) =>
+        !obstacle(w, p, 0.6) &&
+        !nearbyForts(w, p).some((f) => f.status === 'Active' && distance(f, p) < 5) &&
+        !w.units.some((u) => distance(u, p) < 1.2),
+    )
+    const count = group.length
     v.stock.raidAfter = w.time + 180 + (v.reputation ?? 0) * 1.5
-    v.stock.alarm = 'Raid · ' + count + ' incoming' + (aid ? ' · allies stopped ' + aid : '')
+    if (!count) {
+      const message = (attacker?.name ?? 'Raid') + ' · no route to your border'
+      recordRaid(w, i, message)
+      return notify(w, message)
+    }
+    const stopped = strength - requested
+    const source =
+      (attacker ? attacker.name + ' · ' + reason : 'Local raid started in Events') +
+      ' · ' +
+      count +
+      ' from ' +
+      bearing(v, group[0]) +
+      (stopped ? ' · allies stopped ' + stopped : '')
+    recordRaid(w, i, source)
+    w.events.push({
+      kind,
+      x,
+      z,
+      owner: i,
+      end: w.time + 45 + Math.ceil(Math.max(0, distance(v, group[0]) - 24) / 3),
+      source,
+      court: attacker?.id,
+    })
     for (let k = 0; k < count; k++)
       w.units.push({
         id: ++w.uid,
         role: k === count - 1 && count >= 7 && m.pop >= 120 ? 'Catapult' : 'Raider',
-        x: x - 23 - k,
-        z: z - 9 + r() * 6,
+        ...group[k],
         hp: 52,
         owner: -1,
         target: { x, z },
         enemy: i,
       })
+    return notify(w, 'Raid at ' + v.name + ' · ' + source)
   }
   w.events.push({ kind, x, z, end: w.time + 45, owner: i })
   notify(
@@ -772,13 +814,23 @@ export function act(w: World, i: number, c: Command) {
         b.north = !b.north
         for (const ship of b.fleet ?? []) {
           ship.index = 0
+          ship.progress = 0
           ship.back = false
         }
         notify(w, b.north ? 'Fleet prefers north' : 'Fleet prefers south')
       }
       break
     case 'launch':
-      if (b) launch(w, i, b, j === 1, k)
+      if (b) commission(w, i, b, j === 1 ? 1 : 0, j === 1 ? 'Cutter' : 'Cog|' + k)
+      break
+    case 'commission':
+      if (b) commission(w, i, b, j, k)
+      break
+    case 'upgradeShip':
+    case 'repairShip':
+    case 'retireShip':
+    case 'shipExport':
+      if (b) shipOrder(w, i, b, j, c.type, k)
       break
     case 'barracks':
       if (
@@ -807,6 +859,7 @@ export function act(w: World, i: number, c: Command) {
       invalidateRoutes(w)
       const list = damageList(w, i).slice(0, Math.floor(v.wood / 5))
       for (const t of list) t.hp = 100
+      joinWalls(w)
       v.wood -= list.length * 5
       notify(w, 'Repaired ' + list.length + ' sites · ' + list.length * 5 + ' timber', 'build')
       break
@@ -936,7 +989,7 @@ export function act(w: World, i: number, c: Command) {
       }
       break
     case 'reinforce':
-      if (b && b.owner === i && wall(b) && v.stock.stone >= 4 && b.hp && b.tier === 1) {
+      if (b && b.owner === i && (wall(b) || tower(b.kind)) && v.stock.stone >= 4 && b.hp && b.tier === 1) {
         v.stock.stone -= 4
         b.tier = 2
         notify(w, 'Rampart reinforced · half siege damage', 'build')
@@ -944,8 +997,11 @@ export function act(w: World, i: number, c: Command) {
       break
     case 'rotate':
       if (b && b.owner === i && (wall(b) || ['Ditch', 'Drawbridge'].includes(b.kind)) && !b.corner) {
+        const before = !!b.turn
         b.turn = !b.turn
-        notify(w, b.kind + ' rotated', 'build')
+        joinWalls(w)
+        invalidateRoutes(w)
+        notify(w, before === !!b.turn ? 'Aligned with adjoining defenses' : b.kind + ' rotated', 'build')
       }
       break
     case 'build': {
@@ -965,7 +1021,8 @@ export function act(w: World, i: number, c: Command) {
                 : [],
         )
       } else {
-        if (['Gate', 'Drawbridge'].includes(k) && b) w.buildings = w.buildings.filter((t) => t !== b)
+        if ((['Gate', 'Drawbridge'].includes(k) || tower(k)) && b)
+          w.buildings = w.buildings.filter((t) => t !== b)
         for (const pos of plan.cells)
           w.buildings.push({
             ...pos,
@@ -981,7 +1038,7 @@ export function act(w: World, i: number, c: Command) {
       }
       tiles.delete(w)
       invalidateRoutes(w)
-      if (['Remove', 'Gate', 'Wall'].includes(k) || Object.hasOwn(layouts, k)) joinWalls(w)
+      if (tower(k) || ['Remove', 'Gate', 'Wall'].includes(k) || Object.hasOwn(layouts, k)) joinWalls(w)
       notify(
         w,
         k === 'Remove'
@@ -998,6 +1055,7 @@ export function act(w: World, i: number, c: Command) {
       if (b && b.owner === i && b.hp < 100 && v.wood >= 5) {
         v.wood -= 5
         b.hp = 100
+        if (wall(b) || tower(b.kind)) joinWalls(w)
         notify(w, 'Repaired ' + b.kind, 'build')
       }
       break
@@ -1171,7 +1229,7 @@ export function step(w: World) {
   w.time++
   if (w.rocks.length) w.rocks = w.rocks.filter((p) => (p.until ?? 0) > w.time)
   w.events = w.events.filter((e) => e.end > w.time)
-  if (w.time % 155 === 0) {
+  if (w.time % weatherInterval === 0) {
     const event = forecast({ ...w, time: w.time - 1 })
     trigger(w, event.i, event.kind)
   }
@@ -1241,6 +1299,7 @@ export function step(w: World) {
       v.wood += gain.wood
     }
     theftTick(w, i)
+    respond(w, i, (f, reason) => trigger(w, i, 'Raid', v, f, reason))
     if (v.hero.hp <= 0) {
       Object.assign(v.hero, {
         x: v.x,
@@ -1321,6 +1380,8 @@ export function preview(
           old.kind === 'Keep'
         )
           why = 'Select your own structure or zone'
+        else if (old.kind === 'Harbor' && old.hp && old.fleet?.length)
+          why = 'Retire the fleet before removing this harbor'
       } else if (
         tool === 'Gate' &&
         old &&
@@ -1329,15 +1390,18 @@ export function preview(
       ) {
         if (old.corner) why = 'Choose a straight wall segment'
         if (old.kind === 'Wall') result.turn = !!old.turn
-        if (old.public && old.kind === 'Road') {
+        if (old.kind === 'Road') {
           const roadAlongX = [-3, 3].some((dx) => existing.get(key({ x: p.x + dx, z: p.z }))?.kind === 'Road')
           result.turn = roadAlongX !== vertical
         }
+      } else if (tower(tool) && old?.kind === 'Wall' && old.owner === i) {
+        // Towers may replace a rampart in place, including its corners.
+        result.turn = !!old.turn
       } else if (tool === 'Drawbridge') {
         if (old?.kind !== 'Moat' || old.owner !== i) why = 'Place on a moat square'
       } else if (old) {
         if (
-          (old.kind === tool || (tool === 'Wall' && old.kind === 'Gate')) &&
+          (old.kind === tool || (tool === 'Wall' && (old.kind === 'Gate' || tower(old.kind)))) &&
           (width || height) &&
           old.owner === i
         )
@@ -1473,7 +1537,7 @@ export function footprint(b: Building): [number, number] {
   if (b.corner) return [1.48, 1.48]
   if (wall(b)) return b.turn ? [0.26, 1.5] : [1.5, 0.26]
   if (b.kind === 'Keep') return [2.15, 2.1]
-  if (b.kind === 'Well' || b.kind === 'Watchtower') return [0.8, 0.8]
+  if (b.kind === 'Well' || tower(b.kind)) return [0.8, 0.8]
   return [1.17, 1.04]
 }
 export const solid = (b: Building) =>
@@ -1483,7 +1547,18 @@ export const solid = (b: Building) =>
   !(['Gate', 'Drawbridge'].includes(b.kind) && b.open)
 export function covers(b: Building, p: Point, r = 0.06) {
   const [x, z] = footprint(b)
-  return Math.abs(b.x - p.x) < x + r && Math.abs(b.z - p.z) < z + r
+  const dx = p.x - b.x,
+    dz = p.z - b.z
+  if (Math.abs(dx) < x + r && Math.abs(dz) < z + r) return true
+  return (
+    !!b.links &&
+    directions.some(
+      ([a, c], i) =>
+        !!(b.links! & (1 << i)) &&
+        Math.abs(dx - a) < (a ? 0.5 : 0.26) + r &&
+        Math.abs(dz - c) < (c ? 0.5 : 0.26) + r,
+    )
+  )
 }
 // Only the containing plot can have a fort this close.
 const fortGrid = new WeakMap<World, { time: number; sites: Map<string, Fort[]> }>()
@@ -1656,7 +1731,7 @@ function shoot(
 // Only siege hits break masonry. A closed gate takes one combined battering
 // hit every two seconds, independent of how many attackers reach its doorway.
 function breach(w: World, b: Building, siegePower = 0) {
-  if (!b.hp || !wall(b) || b.open) return
+  if (!b.hp || (!masonry(b) && b.kind !== 'Gate') || b.open) return
   if (siegePower) {
     if ((b.siegeHit ?? 0) > w.frame) return
     b.siegeHit = w.frame + 10
@@ -1669,6 +1744,8 @@ function breach(w: World, b: Building, siegePower = 0) {
   const fort = b.district && w.forts[b.district]
   if (fort) (fort.breaches ??= {})[key(b)] = b.hp
   if (!b.hp) {
+    if (fort) connectRamparts(cottages(fort))
+    else joinWalls(w)
     invalidateRoutes(w)
     notify(
       w,
@@ -1698,7 +1775,12 @@ function heroStrike(w: World, i: number, dir: Point, ranged: boolean) {
   for (const u of w.units) if (u.hp > 0 && isFoe(w, i, u)) check(u, 0.5, () => hitUnit(w, u, 36))
   for (const v of w.v) if (hostile(w, i, w.v.indexOf(v))) check(v.hero, 0.4, () => harm(w, v, 26))
   for (const b of w.buildings)
-    if (solid(b) && !['Moat', 'Canal', 'Drawbridge', 'Wall'].includes(b.kind) && hostile(w, i, b.owner))
+    if (
+      solid(b) &&
+      !masonry(b) &&
+      !['Moat', 'Canal', 'Drawbridge'].includes(b.kind) &&
+      hostile(w, i, b.owner)
+    )
       check(b, b.kind === 'Keep' ? 2 : 1, () =>
         b.kind === 'Gate' ? breach(w, b) : (b.hp = Math.max(0, b.hp - 19)),
       )
@@ -1717,7 +1799,7 @@ function projectiles(w: World) {
       if (wall) {
         const fort = wall.district ? w.forts[wall.district] : undefined
         if (solid(wall) && (fort ? enemies(fort, i) : !wall.scenery && hostile(w, i, wall.owner))) {
-          if (wall.kind === 'Wall' || wall.kind === 'Gate') {
+          if (masonry(wall) || wall.kind === 'Gate') {
             if (b.siege) breach(w, wall, b.power)
           } else if (wall.kind !== 'Drawbridge')
             wall.hp = Math.max(0, wall.hp - Math.ceil(b.power * (b.siege ? 1.5 : 0.35)))
@@ -1785,7 +1867,8 @@ function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number)
       const block = b && solid(b)
       if (
         block &&
-        (['Moat', 'Canal', 'Wall', 'Drawbridge'].includes(b.kind) ||
+        (masonry(b) ||
+          ['Moat', 'Canal', 'Drawbridge'].includes(b.kind) ||
           (b.kind === 'Gate' && (b.scenery || !hostile(w, owner, b.owner))))
       )
         continue
@@ -2041,7 +2124,7 @@ function motion(w: World, second: boolean) {
     const strike = (b: Building) => {
       u.state = 'Breach'
       if (!ready) return
-      if (['Moat', 'Canal', 'Drawbridge', 'Wall'].includes(b.kind)) return
+      if (masonry(b) || ['Moat', 'Canal', 'Drawbridge'].includes(b.kind)) return
       if (b.kind === 'Gate') {
         breach(w, b)
         u.cooldown = w.frame + 5
@@ -2058,7 +2141,7 @@ function motion(w: World, second: boolean) {
       const hit = sweep(w, u, { x: u.x + (goal.x - u.x) * scale, z: u.z + (goal.z - u.z) * scale }, 0.06)
       if (
         hit &&
-        wall(hit) &&
+        (wall(hit) || masonry(hit)) &&
         (hit.district ? friendly && enemies(w.forts[hit.district], i) : !hit.scenery && fights(hit.owner))
       ) {
         u.state = 'Siege'
@@ -2120,7 +2203,8 @@ function motion(w: World, second: boolean) {
               t &&
               !t.scenery &&
               solid(t) &&
-              !['Moat', 'Canal', 'Gate', 'Wall', 'Drawbridge'].includes(t.kind) &&
+              !masonry(t) &&
+              !['Moat', 'Canal', 'Gate', 'Drawbridge'].includes(t.kind) &&
               fights(t.owner) &&
               distance(t, u) < (t.kind === 'Keep' ? 3.75 : 2.55) &&
               sight(w, u, t)
@@ -2175,7 +2259,7 @@ function motion(w: World, second: boolean) {
     if (distance(u, aim) > 0.5) {
       const block = travel(w, grid, u, aim, pace, i)
       if (block && !block.scenery && solid(block) && fights(block.owner)) {
-        if (['Wall', 'Moat', 'Canal', 'Drawbridge'].includes(block.kind)) u.state = 'Blocked'
+        if (masonry(block) || ['Moat', 'Canal', 'Drawbridge'].includes(block.kind)) u.state = 'Blocked'
         else strike(block)
       }
     }
@@ -2183,11 +2267,11 @@ function motion(w: World, second: boolean) {
   resolveCrowd()
   if (second) {
     for (const b of w.buildings)
-      if (b.hp && b.kind === 'Watchtower') {
+      if (b.hp && tower(b.kind)) {
         const foe = w.units
-          .filter((u) => isFoe(w, b.owner, u) && distance(b, u) <= protection.Watchtower && sight(w, b, u))
+          .filter((u) => isFoe(w, b.owner, u) && distance(b, u) <= protection[b.kind] && sight(w, b, u))
           .sort((u, v) => distance(u, b) - distance(v, b))[0]
-        if (foe) hitUnit(w, foe, 20)
+        if (foe) hitUnit(w, foe, b.kind === 'Guard Tower' ? 36 : 20)
       }
     for (const f of active)
       if (f.status === 'Active') {

@@ -688,3 +688,66 @@ main.sub:has(.origins) .utilities {
   text-transform: none;
   letter-spacing: normal;
 }
+.messages button.raidWarning {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  justify-items: start;
+  border: 1px solid #c7935f;
+  border-left: 3px solid #f28f62;
+  background: #3f201af0;
+}
+.messages .raidWarning strong {
+  color: #ffdda5;
+}
+.messages .raidWarning small {
+  color: #efc795;
+}
+.shipyard .course {
+  min-height: 30px;
+  font-size: 12px;
+  padding: 4px 10px;
+}
+.shipyard .berths {
+  grid-template-columns: 1fr 1fr;
+}
+.berths button {
+  display: grid;
+  gap: 2px;
+}
+.berths button small,
+.catalog button small {
+  font-size: 11px;
+  letter-spacing: 0.045em;
+  display: block;
+}
+.catalog {
+  display: grid;
+  gap: 5px;
+}
+.catalog button {
+  justify-content: start;
+  text-align: left;
+  padding: 3px 12px;
+}
+.catalog svg {
+  width: 26px;
+  height: 26px;
+}
+.shipyard p {
+  margin: 8px 0;
+}
+.shipyard label {
+  margin: 10px 0 5px;
+}
+.shipyard .refit {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.shipyard .primary.wide {
+  margin-top: 12px;
+}
+.shipyard .catalog button > span {
+  display: grid;
+  gap: 2px;
+}

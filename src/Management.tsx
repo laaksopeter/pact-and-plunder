@@ -1,3 +1,18 @@
+import {
+  berthOf,
+  modelOf,
+  shipId,
+  models,
+  statsFor,
+  exportOf,
+  repairCost,
+  salvage,
+  proceeds,
+  type Model,
+  type Ship,
+} from './fleet'
+import { Sailboat, Ship as Warship } from 'lucide-react'
+import type { Good } from './economy'
 import { useState } from 'react'
 import { Compass, Plus } from 'lucide-react'
 import { cmd, s } from './session'
@@ -168,57 +183,178 @@ export function Infrastructure({ b }: { b: Building }) {
       </p>
     )
   if (b.kind !== 'Harbor') return null
-  const route = channel(w, i, b),
-    ships = b.fleet ?? []
-  if (route.length < 2) return <p>Port idle. Connect to a river or sea plot you control.</p>
+  return <Shipyard key={key(b)} b={b} />
+}
+
+function Cargo({ good, change, n }: { good: Good; change: (g: Good) => void; n: number }) {
+  const v = s.w.v[s.seat]
   return (
     <>
       <label>
-        Fleet · {b.north ? 'Prefer north' : 'Prefer south'} · {route.length * 3} m route
+        Next cargo · {n} {good} for {proceeds(good, n)}g
       </label>
-      <button className="wide" onClick={() => cmd('heading', p)}>
-        Sail {b.north ? 'south' : 'north'} instead
-      </button>
+      <select aria-label="Export goods" value={good} onChange={(e) => change(e.target.value as Good)}>
+        {goods.map((g) => (
+          <option key={g} value={g}>
+            {g[0].toUpperCase() + g.slice(1)} · {g === 'timber' ? v.wood : v.stock[g]} stored ·{' '}
+            {proceeds(g, n)}g per load
+          </option>
+        ))}
+      </select>
+      {good === 'food' && <p>Crews leave at least 20 food ashore.</p>}
+    </>
+  )
+}
+function Ratings({ spec }: { spec: ReturnType<typeof statsFor> }) {
+  return (
+    <span>
+      {spec.hp} hull · {spec.speed * 3} m/s ·{' '}
+      {spec.cargo ? spec.cargo + ' cargo' : spec.damage + ' damage · ' + spec.range + ' m'}
+    </span>
+  )
+}
+function Shipyard({ b }: { b: Building }) {
+  const v = s.w.v[s.seat],
+    route = channel(s.w, s.seat, b)
+  const [slot, setSlot] = useState(0)
+  const [model, choose] = useState<Model>('Cog')
+  const [good, change] = useState<Good>('timber')
+  const shipAt = (j: number) => b.fleet?.find((t) => berthOf(t) === j)
+  const ship = shipAt(slot),
+    spec = statsFor(model)
+  const empty = route.length < 2
+  const p = { x: b.x, z: b.z }
+  return (
+    <div className="shipyard">
+      <div className="row between">
+        <label>Fleet · {b.fleet?.length ?? 0} / 2</label>
+        <button className="course" title="Reverse preferred heading" onClick={() => cmd('heading', p)}>
+          {b.north ? '↑ North' : '↓ South'} · {route.length * 3} m
+        </button>
+      </div>
+      <div className="tabs berths">
+        {[0, 1].map((j) => {
+          const t = shipAt(j)
+          return (
+            <button key={j} aria-pressed={slot === j} onClick={() => setSlot(j)}>
+              <small>Berth {j + 1}</small>
+              {t ? modelOf(t) + ' · ' + (t.tier ?? 1) : 'Vacant'}
+            </button>
+          )
+        })}
+      </div>
+      {empty && (
+        <p className="note">Port idle. Repair the canal or connect to a river or sea plot you control.</p>
+      )}
+      {ship ? (
+        <Fitted key={shipId(ship)} b={b} t={ship} idle={empty} />
+      ) : (
+        <>
+          <div className="catalog">
+            {models.map((name) => {
+              const h = statsFor(name)
+              return (
+                <button key={name} aria-pressed={model === name} onClick={() => choose(name)}>
+                  {h.cargo ? <Sailboat /> : <Warship />}
+                  <span>
+                    {name}
+                    <small>
+                      {h.cargo ? 'Trade' : 'Warship'} · {h.gold}g / {h.wood} timber
+                    </small>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <p>
+            <Ratings spec={spec} />
+          </p>
+          {spec.kind === 'Trader' ? (
+            <Cargo good={good} change={change} n={spec.cargo} />
+          ) : (
+            <p>Patrols the route and engages enemy vessels first, then nearby raiders and hostile troops.</p>
+          )}
+          <button
+            className="wide primary"
+            disabled={empty || v.gold < spec.gold || v.wood < spec.wood}
+            onClick={() => cmd('commission', { ...p, j: slot, value: model + '|' + good })}
+          >
+            Buy {model} · {spec.gold}g / {spec.wood} timber
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+function Fitted({ b, t, idle }: { b: Building; t: Ship; idle: boolean }) {
+  const [confirm, setConfirm] = useState(false)
+  const v = s.w.v[s.seat],
+    tier = t.tier ?? 1,
+    name = modelOf(t)
+  const spec = statsFor(name, tier),
+    next = statsFor(name, tier + 1)
+  const order = (type: string, value?: string) => cmd(type, { x: b.x, z: b.z, j: shipId(t), value })
+  const cost = repairCost(t)
+  const wait = (t.nextLoad ?? 0) - s.w.time
+  return (
+    <>
+      <h3>
+        {name} · Tier {tier}
+      </h3>
+      <progress value={t.hp} max={spec.hp} />
       <p>
-        One trader and one patrol per harbor. Patrols engage raiders and hostile ships. Traders sell five
-        goods each voyage.
-      </p>
-      {ships.map((t) => (
-        <p key={t.kind}>
-          {t.kind} · {t.hp}% ·{' '}
-          {t.kind === 'Patrol'
-            ? 'On watch'
+        {t.hp} / {spec.hp} hull ·{' '}
+        {idle
+          ? 'Moored'
+          : t.kind === 'Patrol'
+            ? 'Patrolling'
             : t.cargo
-              ? 'Carrying ' + t.cargo
-              : t.back
+              ? 'Carrying ' + (t.load ?? 5) + ' ' + t.cargo
+              : t.back && t.index
                 ? 'Returning'
-                : 'Waiting for ' + b.export}
+                : wait > 0
+                  ? 'Loading in ' + wait + 's'
+                  : 'Waiting for ' + exportOf(b, t)}
+      </p>
+      {t.kind === 'Trader' ? (
+        <Cargo good={exportOf(b, t)} change={(g) => order('shipExport', g)} n={spec.cargo} />
+      ) : (
+        <p>
+          <Ratings spec={spec} />
         </p>
-      ))}
-      {!ships.some((t) => t.kind === 'Patrol') && (
-        <button
-          className="wide"
-          disabled={v.gold < 165 || v.wood < 30}
-          onClick={() => cmd('launch', { ...p, j: 1 })}
-        >
-          Patrol · 165g / 30 timber
+      )}
+      {cost > 0 && (
+        <button className="wide" disabled={cost > v.wood} onClick={() => order('repairShip')}>
+          Repair hull · {cost} timber
         </button>
       )}
-      {!ships.some((t) => t.kind === 'Trader') && (
+      {tier < 3 ? (
+        <div className="refit">
+          <label>Tier {tier + 1} refit</label>
+          <Ratings spec={next} />
+          <button
+            className="wide"
+            disabled={v.gold < next.gold || v.wood < next.wood}
+            onClick={() => order('upgradeShip')}
+          >
+            Upgrade · {next.gold}g / {next.wood} timber
+          </button>
+        </div>
+      ) : (
+        <p className="note">Fully upgraded</p>
+      )}
+      {confirm ? (
         <>
-          <label>Launch trader · 90g / 30 timber</label>
-          <div className="tabs">
-            {goods.map((g) => (
-              <button
-                key={g}
-                disabled={v.gold < 90 || v.wood < 30}
-                onClick={() => cmd('launch', { ...p, value: g })}
-              >
-                {g}
-              </button>
-            ))}
+          <p>Retire this ship and free its berth? {t.cargo ? 'Cargo aboard will be lost.' : ''}</p>
+          <div className="row equal">
+            <button onClick={() => order('retireShip')}>Sell · {salvage(t)}g</button>
+            <button onClick={() => setConfirm(false)}>Cancel</button>
           </div>
         </>
+      ) : (
+        <button className="wide" onClick={() => setConfirm(true)}>
+          Retire ship
+        </button>
       )}
     </>
   )

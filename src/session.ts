@@ -656,7 +656,15 @@ setInterval(() => {
     second = s.w.time
   // Keep multiplayer and first-person physics on normal time.
   if (peers.length || s.hero) s.speed = 1
-  for (let n = 0; n < Math.min(count, 10) * s.speed; n++) step(s.w)
+  const warned = () => s.w.v.some((v) => v.warning || v.reprisal)
+  const quiet = !warned()
+  for (let n = 0; n < Math.min(count, 10) * s.speed; n++) {
+    step(s.w)
+    if (quiet && s.speed > 1 && warned()) {
+      s.speed = 1
+      break
+    }
+  }
   if (s.w.time !== second) {
     if (s.w.seq !== seq) sound(s.w.sound)
     if (s.w.events.some((e) => e.kind === 'Wildfire')) sound('fire')

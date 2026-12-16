@@ -101,7 +101,7 @@ export function blueprint(w: World, i: number, name: keyof typeof layouts, p: Po
   for (const t of plan.cells) {
     if (lot(t) === lot(v)) plan.reason = 'Place on purchased or conquered land'
     else if (!large && lot(t) !== lot(p)) plan.reason = 'Fit all nine squares inside one plot'
-    else if (t.kind === 'Gate' && occupied.has(key(t))) plan.reason = 'Clear the planned entrance first'
+    else if (occupied.has(key(t))) plan.reason = 'Clear the template site first'
     else plan.reason = preview(w, i, t.kind!, t, t, !!t.turn, occupied).reason
     if (plan.reason) return plan
   }
@@ -163,13 +163,6 @@ export function loot(w: World, b: Building, limit: number, recipient?: number) {
   return (resource ? good : 'Gold') + ' ' + n
 }
 
-export type Ship = Point & {
-  kind: 'Trader' | 'Patrol'
-  index: number
-  back: boolean
-  cargo?: Good
-  hp: number
-}
 const banks = [
   [0, -3],
   [0, 3],
@@ -237,73 +230,4 @@ export function channel(w: World, i: number, harbor: Point & { north?: boolean }
     }
   }
   return fallback
-}
-export function launch(w: World, i: number, b: Building, patrol: boolean, good: string) {
-  const v = w.v[i],
-    cost = patrol ? 165 : 90
-  if (b.owner !== i || !b.hp || b.kind !== 'Harbor') return
-  if (channel(w, i, b).length < 2) return notify(w, 'Connect a canal to a shore you own', '')
-  if (v.gold < cost || v.wood < 30) return notify(w, 'Insufficient gold or timber', '')
-  const kind = patrol ? 'Patrol' : 'Trader'
-  b.fleet ??= []
-  if (b.fleet.some((s) => s.kind === kind) || (!patrol && !goods.includes(good as Good))) return
-  v.gold -= cost
-  v.wood -= 30
-  b.fleet.push({ x: b.x, z: b.z, kind, index: 0, back: false, hp: 100 })
-  if (!patrol) b.export = good as Good
-  notify(w, kind + ' launched', 'build')
-}
-export function sail(w: World) {
-  for (const b of w.buildings) {
-    if (b.kind !== 'Harbor' || !b.hp || !b.fleet?.length) continue
-    const i = b.owner,
-      v = w.v[i],
-      route = channel(w, i, b)
-    if (route.length < 2) continue
-    for (const ship of b.fleet) {
-      if (ship.index >= route.length) ship.index = 0
-      const pos = route[ship.index]
-      const offset = ship.kind === 'Trader' ? -0.75 : 0.75
-      const next = route[Math.min(route.length - 1, ship.index + 1)],
-        prev = route[Math.max(0, ship.index - 1)]
-      const vertical = Math.abs(next.z - prev.z) >= Math.abs(next.x - prev.x)
-      const lane = { x: pos.x + (vertical ? offset : 0), z: pos.z + (vertical ? 0 : offset) }
-      const safe = level(w, pos) < 0.4 && level(w, lane) < 0.4
-      ship.x = safe ? lane.x : pos.x
-      ship.z = safe ? lane.z : pos.z
-      if (ship.kind === 'Trader') {
-        const g = b.export || 'timber'
-        if (!ship.index && !ship.cargo) {
-          if ((g === 'timber' ? v.wood : v.stock[g]) < (g === 'food' ? 25 : 5)) continue
-          if (g === 'timber') v.wood -= 5
-          else v.stock[g] -= 5
-          ship.cargo = g
-        }
-        if (ship.index === route.length - 1 && ship.cargo) {
-          const gold = 8 * value[ship.cargo]
-          v.gold += gold
-          v.stock.shipments++
-          v.stock.report = 'Ship sold 5 ' + ship.cargo + ' for ' + gold + ' gold'
-          delete ship.cargo
-        }
-      } else {
-        const target = w.units.find(
-          (u) => u.hp > 0 && (u.enemy === i || v.relations[u.owner] === 'Hostile') && distance(ship, u) < 19,
-        )
-        if (target) {
-          target.hp -= 24
-          target.hit = w.frame
-        }
-        for (const other of w.buildings)
-          if (other.fleet && other.hp && v.relations[other.owner] === 'Hostile') {
-            const rival = other.fleet.find((s) => distance(ship, s) < 15)
-            if (rival) rival.hp -= 16
-            other.fleet = other.fleet.filter((s) => s.hp > 0)
-          }
-      }
-      if (!ship.index) ship.back = false
-      if (ship.index === route.length - 1) ship.back = true
-      ship.index += ship.back ? -1 : 1
-    }
-  }
 }

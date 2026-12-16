@@ -1,4 +1,5 @@
-import { act, distance, notify, type Fort, type Point, type World } from './world.ts'
+import { tower } from './ramparts.ts'
+import { distance, notify, type Fort, type Point, type World } from './world.ts'
 import { protection, treaty, war, type Good } from './economy.ts'
 import { renown } from './frontier.ts'
 
@@ -103,6 +104,7 @@ export function answerDemand(w: World, i: number, pay: boolean) {
       f.court.trust[i] -= 20
       if (d.reprisal) {
         war(w, i, f, true)
+        if (v.warning && 'id' in v.warning && v.warning.id === f.id) delete v.warning
         v.reprisal = { id: f.id, at: w.time + 30 }
       }
     }
@@ -131,8 +133,8 @@ export function theftTick(w: World, i: number) {
             b.owner === p.player &&
             b.hp &&
             !b.planned &&
-            b.kind === 'Watchtower' &&
-            distance(b, h) <= protection.Watchtower,
+            tower(b.kind) &&
+            distance(b, h) <= protection[b.kind],
         )
       p.risk += (h.sneak ? 9 : 28) + (near ? 6 : 0) + (seen ? 5 : 0) + (p.relation === 'Hostile' ? 3 : 0)
       if (p.risk >= 100 || h.hp <= 0) caught(w, i, p)
@@ -143,16 +145,4 @@ export function theftTick(w: World, i: number) {
     (w.time >= v.demand.due || (v.demand.court && w.forts[v.demand.court]?.status !== 'Active'))
   )
     answerDemand(w, i, false)
-  const r = v.reprisal
-  if (!r) return
-  const f = w.forts[r.id]
-  if (f?.status !== 'Active' || f.court.ties[i] !== 'Hostile') {
-    delete v.reprisal
-    return
-  }
-  if (w.time >= r.at && !w.events.some((e) => e.kind === 'Raid' && e.owner === i)) {
-    delete v.reprisal
-    act(w, i, { type: 'event', value: 'Raid' })
-    notify(w, f.name + ' retaliates for theft · ' + v.stock.alarm, 'clash')
-  }
 }

@@ -87,11 +87,12 @@ const tools = [
   ['Market', Store, 'Paint blue trade zones. Markets support guilds within 15 m.'],
   ['Workshop', Factory, 'Paint amber craft zones. Workshops provide timber and jobs.'],
   ['Well', Waves, 'Prevents and contains fire within 20 m. Enables stone upgrades and fills buckets.'],
-  ['Watchtower', Castle, 'Protects buildings and attacks enemies within 26 m.'],
+  ['Watchtower', Castle, 'Joins walls or replaces a section. Covers 26 m and deals 20 damage each second.'],
+  ['Guard Tower', Shield, 'Joins walls or replaces a section. Covers 16 m and deals 36 damage each second.'],
   [
     'Wall',
     BrickWall,
-    'Drag to join walls. Corners form automatically. R turns single walls. Replace a straight section with a gate.',
+    'Drag between towers or through gates. Corners form automatically. R turns a single wall.',
   ],
   ['Outpost', Landmark, 'Connect roads to an outpost to grow a new district far from your keep.'],
   [
@@ -130,7 +131,7 @@ const tools = [
   ['Moat', Waves, 'Drag a defensive channel. Cross it with a drawbridge.'],
   ['Drawbridge', Construction, 'Replace one moat square. Select to raise or lower.'],
   ['Canal', Sailboat, 'Drag a line or L from your riverbank or coast to a harbor.'],
-  ['Harbor', Anchor, 'Place beside owned water or a canal. Select to launch a trader or patrol.'],
+  ['Harbor', Anchor, 'Place beside owned water or a canal. Select to buy or upgrade ships.'],
   [
     'Hamlet',
     Home,
@@ -197,6 +198,7 @@ export function Builder() {
                 ? !work.includes(k) &&
                   ![
                     'Ditch',
+                    'Guard Tower',
                     'Gate',
                     'Shelter',
                     'Barracks',
@@ -226,6 +228,7 @@ export function Builder() {
                     : [
                         'Well',
                         'Watchtower',
+                        'Guard Tower',
                         'Wall',
                         'Gate',
                         'Ditch',
@@ -381,7 +384,7 @@ export function Town() {
           <p>
             {g.locked
               ? 'Caravans halted. Alliance trust is falling.'
-              : 'Trade open. Watchtowers deter infiltration.'}
+              : 'Trade open. Towers deter infiltration.'}
           </p>
           {g.all.map((b) => (
             <button key={key(b)} className="slot" onClick={() => cmd('gate', { x: b.x, z: b.z })}>

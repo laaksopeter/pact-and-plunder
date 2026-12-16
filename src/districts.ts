@@ -1,3 +1,4 @@
+import { connectRamparts, tower } from './ramparts.ts'
 import { geography, coastPoint } from './geography.ts'
 import { type Fort, type Building, type Kind, type Point, decode, key, lot, rng } from './world.ts'
 
@@ -28,7 +29,7 @@ export function districts(f: Fort, stores: Building[]) {
       kind,
       owner: -1,
       tier,
-      hp: kind === 'Wall' ? (f.breaches?.[key(p)] ?? 100) : 100,
+      hp: kind === 'Wall' || tower(kind) ? (f.breaches?.[key(p)] ?? 100) : 100,
       district: f.id,
       scenery: true,
       turn,
@@ -100,6 +101,7 @@ export function districts(f: Fort, stores: Building[]) {
         }
     } else add({ x: Math.sign(f.x) * 6, z: p.z }, 'Harbor')
   }
+  connectRamparts(sites)
   cache.set(f, { stamp, sites })
   return sites
 }

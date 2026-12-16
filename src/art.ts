@@ -1,3 +1,4 @@
+import { directions, tower } from './ramparts'
 import { geography, tidal } from './geography'
 import { sentries } from './crowd'
 import { known } from './frontier'
@@ -866,8 +867,43 @@ export function town(w: World, center: Point, seat = 0) {
         }
     } else if (k === 'Harbor') {
       b.add('box', wood, x, y + 0.16, z, 3, 0.32, 3)
-      b.house(x, y + 0.32, z, 1.18, 1)
-      b.flag(x - 1.19, y + 0.23, z, 2.6, c)
+      b.house(x, y + 0.32, z, 1.18, 1, false, '#316782')
+      b.flag(x - 1.19, y + 0.23, z, 3.8, c)
+      const edge = directions.find(
+        ([dx, dz]) => height(x + 3 * dx, z + 3 * dz) < 0.4 || channels.has(x + 3 * dx + ',' + (z + 3 * dz)),
+      )
+      if (edge) {
+        const [dx, dz] = edge
+        const at = (s: number, t: number) => [x + dx * s - dz * t, z + dz * s + dx * t]
+        // Keep the two sailing lanes clear. The dock reaches the inner edge of the water tile.
+        for (let j = 0; j < 6; j++) {
+          const [a, d] = at(1.54 + j * 0.18, 0)
+          b.add(
+            'box',
+            j % 2 ? wood : '#bd8858',
+            a,
+            y + 0.23 - j * 0.06,
+            d,
+            dx ? 0.17 : 2.4,
+            0.14,
+            dx ? 2.4 : 0.17,
+          )
+        }
+        for (const q of [-1.12, 1.12]) {
+          const [a, d] = at(2.36, q)
+          b.add('shaft', dark, a, y - 0.34, d, 0.16, 1.58, 0.16)
+          b.add('shaft', gold, a, y + 0.36, d, 0.2, 0.09, 0.2)
+        }
+        const [mast, base] = at(1.08, -1.05)
+        b.add('shaft', dark, mast, y + 1.55, base, 0.17, 2.94, 0.17)
+        const [arm, end] = at(1.81, -1.05)
+        b.add('box', wood, arm, y + 2.88, end, dx ? 2.15 : 0.16, 0.16, dx ? 0.16 : 2.15)
+        const [rope, hook] = at(2.58, -1.05)
+        b.add('shaft', dark, rope, y + 2.16, hook, 0.045, 1.41, 0.045)
+        b.add('box', '#b06839', rope, y + 1.27, hook, 0.54, 0.5, 0.54)
+        for (const offset of [-0.16, 0.16])
+          b.add('box', gold, rope + offset, y + 1.27, hook, 0.045, 0.52, 0.56)
+      }
       for (const q of [-1.25, 1.25]) {
         b.add('shaft', dark, x + q, y + 0.54, z + 1.24, 0.22, 1.08, 0.22)
         b.add('wheel', '#ecce94', x + q, y + 0.62, z + 1.38, 0.53, 0.53, 0.53)
@@ -985,8 +1021,19 @@ export function town(w: World, center: Point, seat = 0) {
       b.add('roof', '#456152', x, y + 2.2, z, 2.89, 1.23, 2.84)
       b.add('box', dark, x, y + 0.89, z + 1.12, 1, 1.78, 0.14)
       for (const q of [-1, 1]) b.add('box', '#79d6cb', x + q * 0.87, y + 1.3, z + 1.13, 0.42, 0.5, 0.12)
-    } else if (k === 'Watchtower') b.tower(x, y, z, 3.5, 1.63, c)
-    else if (k === 'Bridge') {
+    } else if (tower(k)) {
+      const guard = k === 'Guard Tower'
+      for (const [j, [dx, dz]] of directions.entries())
+        if ((a.links ?? 0) & (1 << j)) b.wall(x + dx, y, z + dz, 1.02, t === 2 ? 3 : 2.5, !!dz)
+      b.tower(x, y, z, guard ? 4.15 : 3.5, guard ? 1.94 : 1.63, c, !guard)
+      if (guard) {
+        b.flag(x, y + 4.12, z, 2.12, c)
+        for (const side of [-1, 1]) {
+          b.add('box', c, x, y + 3.26, z + side * 0.97, 0.54, 1.02, 0.08)
+          b.add('box', gold, x, y + 3.1, z + side * 1.02, 0.23, 0.26, 0.06, 0, Math.PI / 4)
+        }
+      }
+    } else if (k === 'Bridge') {
       const c = t === 3 ? stone : wood,
         angle = a.turn ? Math.PI / 2 : 0
       b.add('box', c, x, 0.88, z, 3.01, 0.47, 2.8, angle)

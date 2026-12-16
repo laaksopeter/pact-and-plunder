@@ -1,3 +1,5 @@
+import { shipId, modelOf } from './fleet'
+import { tower, directions } from './ramparts'
 import { radius as cityRadius } from './districts'
 import { decode } from './world'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
@@ -349,15 +351,62 @@ function Vessel({ port, index }: { port: string; index: number }) {
     a.z += (ship.z - a.z) * t
     a.y += (y(a) + 0.04 * Math.sin(clock.elapsedTime * 3) - a.y) * t
   })
+  const model = modelOf(boat),
+    tier = boat.tier ?? 1
   const hull = useMemo(() => {
     const m = new Batch()
-    m.add('rock', '#78412b', 0, 0.2, 0, 1.6, 0.96, 2.96)
-    m.add('box', '#d49858', 0, 0.54, 0, 1.1, 0.12, 1.92)
-    m.add('shaft', '#5d3821', 0, 1.42, 0, 0.095, 2.04, 0.095)
-    m.add('box', boat.kind === 'Trader' ? '#ffdfa3' : colors[b.owner], 0, 1.67, 0.09, 1.35, 1.23, 0.07)
-    m.flag(0, 2.4, 0, 0.61, colors[b.owner])
+    const trade = boat.kind === 'Trader',
+      large = model === 'Galleon' || model === 'War Galley'
+    const flag = colors[b.owner],
+      rail = tier >= 2 ? '#ffc661' : '#cc8950'
+    const length = large ? 3.65 : 2.64
+    const wood = trade ? '#874222' : '#423033'
+    for (const side of [-1, 1]) {
+      m.add('box', wood, side * 0.57, 0.39, 0, 0.18, 0.51, length * 0.74, 0, side * -0.18)
+      m.add('box', rail, side * 0.63, 0.68, 0, 0.13, 0.09, length * 0.74)
+      for (const end of [-1, 1]) {
+        m.add('box', wood, side * 0.31, 0.39, end * length * 0.43, 0.17, 0.56, 0.85, side * end * -0.95)
+      }
+      if (!trade)
+        for (let n = -2; n <= 2; n++) {
+          m.add('box', '#bf9556', side * 0.73, 0.3, n * length * 0.135, 0.93, 0.055, 0.085, 0, -side * 0.55)
+          m.add('box', flag, side * 0.69, 0.51, n * length * 0.135, 0.08, 0.27, 0.26)
+        }
+    }
+    m.add('box', wood, 0, 0.19, 0, 1.08, 0.37, length * 0.76)
+    m.add('box', '#c48d56', 0, 0.46, 0, 1.16, 0.12, length * 0.75)
+    m.add('box', rail, 0, 0.6, length * 0.49, 0.16, 0.69, 0.17, 0, 0, 0.37)
+    for (const k of large ? [0, 1] : [0]) {
+      const z = k ? -0.91 : large ? 0.45 : 0,
+        h = (k ? 1.96 : large ? 2.76 : 2.2) + tier * 0.08
+      m.add('shaft', wood, 0, h / 2 + 0.23, z, 0.095, h, 0.095)
+      m.add('box', wood, 0, h - 0.12, z, 1.57, 0.07, 0.07)
+      for (let j = -2; j <= 2; j++) {
+        const color =
+          Math.abs(j) === 2 && tier >= 2 ? rail : !j && tier === 3 ? '#fcf0b1' : trade ? '#fff1c4' : flag
+        m.add(
+          'box',
+          color,
+          0.264 * j,
+          h - 0.16 - (h - 1.01) * 0.5,
+          z + 0.12 + 0.03 * (4 - j * j),
+          0.27,
+          h - 1.01,
+          0.06,
+          0.16 * j,
+        )
+      }
+      m.flag(0, h + 0.23, z, 0.76, flag)
+    }
+    if (trade)
+      for (const side of [-1, 1])
+        for (const end of [-1, 1]) {
+          const z = end * length * 0.28
+          m.add('box', '#a05d2e', side * 0.32, 0.69, z, 0.38, 0.36, 0.44)
+          m.add('box', '#edb25f', side * 0.32, 0.69, z, 0.09, 0.38, 0.46)
+        }
     return m.group()
-  }, [boat.kind, b.owner])
+  }, [model, tier, boat.kind, b.owner])
   const start = useRef<[number, number, number]>([boat.x, y(boat), boat.z])
   return (
     <group ref={ref} position={start.current}>
@@ -585,7 +634,23 @@ function Walker() {
           return (
             <RigidBody
               type="fixed"
-              key={b.x + ',' + b.z + '-' + b.kind + '-' + b.turn + '-' + b.corner + '-' + b.open + '-' + half}
+              key={
+                b.x +
+                ',' +
+                b.z +
+                '-' +
+                b.kind +
+                '-' +
+                b.turn +
+                '-' +
+                b.corner +
+                '-' +
+                b.links +
+                '-' +
+                b.open +
+                '-' +
+                half
+              }
               position={[
                 b.x,
                 bridge ? (b.kind === 'Bridge' ? 0.89 : level(s.w, b) - 0.065) : level(s.w, b) + half,
@@ -604,6 +669,16 @@ function Walker() {
               ) : (
                 <CuboidCollider args={bridge ? [1.505, 0.225, 1.39] : [x, half, z]} />
               )}
+              {!!b.links &&
+                directions.map(([dx, dz], i) =>
+                  b.links! & (1 << i) ? (
+                    <CuboidCollider
+                      key={i}
+                      position={[dx, (b.tier === 2 ? 1.5 : 1.25) - half, dz]}
+                      args={[dx ? 0.5 : 0.26, b.tier === 2 ? 1.5 : 1.25, dz ? 0.5 : 0.26]}
+                    />
+                  ) : null,
+                )}
             </RigidBody>
           )
         })}
@@ -629,7 +704,7 @@ function TownPlan({ cells, valid }: { cells: (Point & { kind?: string })[]; vali
   const group = useMemo(() => {
     const b = new Batch()
     for (const p of cells) {
-      const h = p.kind === 'Road' ? 0.14 : p.kind === 'Hall' ? 5 : p.kind === 'Watchtower' ? 4 : 1.3
+      const h = p.kind === 'Road' ? 0.14 : p.kind === 'Hall' ? 5 : tower(p.kind ?? '') ? 4 : 1.3
       b.add(
         'box',
         !valid ? '#ec5941' : p.kind === 'House' ? '#68d295' : p.kind === 'Road' ? '#ffe0a6' : '#59b5d9',
@@ -716,7 +791,7 @@ function Sites() {
                         ? (t.turn ?? plan.turn)
                           ? [0.5, ditch ? 0.22 : 2, 3]
                           : [3, ditch ? 0.22 : 2, 0.5]
-                        : [2.3, tool === 'Watchtower' ? 3.8 : 2.3, 2]
+                        : [2.3, tower(tool) ? 3.8 : 2.3, 2]
                     }
                   />
                   <meshBasicMaterial transparent depthWrite={false} color={color} opacity={0.48} />
@@ -800,6 +875,7 @@ function Play() {
             b.planned,
             b.turn,
             b.corner,
+            b.links,
             b.open,
           ]),
       ),
@@ -1009,7 +1085,7 @@ function Play() {
         .filter((b) => b.hp && b.fleet?.length)
         .flatMap((b) =>
           b.fleet!.map((ship, n) => (
-            <Vessel key={b.x + ',' + b.z + ship.kind} port={b.x + ',' + b.z} index={n} />
+            <Vessel key={b.x + ',' + b.z + '-' + shipId(ship)} port={b.x + ',' + b.z} index={n} />
           )),
         )}
       <Effects />

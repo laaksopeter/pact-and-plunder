@@ -93,23 +93,44 @@ Move 14 metres from the pickup before suspicion reaches 100%. Nearby defenders, 
 
 Getting caught returns the goods, harms your reputation and ends any alliance with the victim. The fine depends on the relationship, ruler temperament, amount stolen and your standing. Open **Frontier** within two game minutes to pay or refuse. Payment settles this incident, but lost trust takes longer to rebuild. Refusing or missing the deadline costs more reputation. Hostile or warlike AI rulers will also send a retaliatory raid after 30 seconds unless you make peace or the court falls. Other players decide for themselves whether to retaliate.
 
-Buy a river or coastal plot in **Land**. In **Build → Trades**, place a harbor on dry land beside your own water or dig a canal from the shoreline. Drag diagonally for an L. A broken canal suspends sailing until repaired. Select the harbor to launch a trader for 90 gold and 30 timber or a patrol for 165 gold and 30 timber. Each port supports one of each. Pick an export when commissioning the trader. It sells five units at an off-map market per voyage and keeps 20 food in reserve when shipping rations. Choose a preferred heading. Ships follow the channel around bends and can turn sideways at a headland. The shore and canal must be yours. The open water beyond is shared. Patrols intercept hostile ships and raiders along that route.
+### Harbor fleets
+
+Buy a coastal or river plot in **Land**. Place a harbor under **Build → Trades** beside your water or a connected canal. Drag diagonally to dig an L. Own the canal and shore up to the first open water tile. A broken canal suspends sailing. Both vessels follow the same route, turning at bends and headlands. Click the heading to change the preferred direction.
+
+Select the harbor, pick either vacant berth and choose a ship. Mix ship types freely, including two of the same class. The purchase panel shows speed, hull strength and either the cargo limit or combat ratings.
+
+| Ship | Gold | Timber | Speed | Tier 1 → 2 → 3 |
+| --- | ---: | ---: | ---: | --- |
+| Cog | 90 | 30 | 3 m/s | 5 → 8 → 11 goods |
+| Galleon | 320 | 85 | 2.25 m/s | 12 → 17 → 22 goods |
+| Cutter | 165 | 30 | 4.5 m/s | 19 → 21 → 23 m range |
+| War Galley | 390 | 95 | 2.25 m/s | 24 → 26 → 28 m range |
+
+Choose an export per trader. A full hold leaves at least 20 food ashore. The market pays 1.6 times the cargo’s base value, rounded down. A Cog can load at most once every 24 seconds and a Galleon every 32 seconds. Longer channels take more time. Changing cargo or upgrading at sea affects the next load. Warships patrol automatically, engaging hostile ships first, then raiders and hostile troops along the route.
+
+Select an occupied berth to improve the hull, cargo capacity or combat ratings, repair damage with timber, or sell the ship for one third of its original price. Retiring a vessel loses its cargo. Retire ships before removing a working harbor. Existing traders and patrols enter the shipyard as tier 1 Cogs and Cutters.
+
+### Raid warnings
+
+Routine court raids and infiltration attempts begin after 4 minutes 30 seconds at the earliest. Every 90 seconds a nearby active ruler may consider a village within 190 m. Allies, patrons and courts defending their own capital sit out. An ongoing war, aggressive temperament, food shortage, low trust, poor reputation or a light garrison can bring a raid. Party size scales with time, population, holdings and reputation, up to 18 and limited by the attacking court’s available defenders. The base recovery time between court raids is three minutes.
+
+A warning shows the court, direction, reason and countdown. You have 35 seconds to respond, or 50 if a working tower covers your keep. Click the warning in Lord mode to visit the court. A truce or the fall of the attacker calls off the raid before arrival. Refused restitution has its own 30-second countdown. If someone approaches an open gate, click the warning and close that gate within 15 seconds. New warnings return accelerated play to normal speed. **Events** keeps the last four border reports, including locally triggered raids.
 
 ## Disaster planning
 
-Open Events for the next event, its destination and a countdown. Use the coverage ring before placing protection. Inspect individual buildings to check coverage and repair them with timber. Natural events rotate through all settlements. You can also trigger them locally.
+One natural hazard is scheduled every ten game minutes across the whole realm. Open Events for the forecast, affected village and countdown. Use the coverage ring before placing protection. Inspect individual buildings to check coverage and repair them with timber. Natural events rotate through all settlements. You can also trigger them locally.
 
 - A well within 20 m of a flammable site prevents ignition and spread. Building one during a fire can save a district.
 - Dig ditches within 10 m of fields and riverbank buildings, including vulnerable bridges. Floods threaten farms inland as well as structures by the river.
 - Shelters within 24 m protect buildings from storms and quake damage. During storms nearby citizens seek cover. Quakes can leave boulders.
-- Small villages face smaller early raids. Parties scale up to 18 attackers with time, population, holdings and reputation. The base recovery period between court raids is three minutes. Timed realm events are independent.
-- Watchtowers fire at nearby enemies and reduce the odds of infiltration at gates within 26 m.
 
 After an earthquake, use **Clear rubble** in Lord view to salvage one stone per three piles, rounded up. Uncollected piles disappear after 60 game seconds. They never block travel. Older saves discard permanent quake boulders on load. Repair or remove a ruined building to reuse its plot.
 
 ## Gates and alliances
 
-Join straight wall runs at the same square or drag an L. Turns automatically become corner towers. Choose Defence → Gate, then click a straight wall to replace it or place a gate across any road on your land, including an entrance road. Press R for orientation. Open gates have a green signal. Click one or use the Town ledger to close it. An occupied passage clears foot traffic, but a hero must first move aside. Four stone reinforces a wall or gate against siege damage.
+Drag walls through friendly watchtowers, guard towers or gates. Existing defenses stay in place at no extra charge. Straight runs and L-shaped turns connect automatically. Place either tower directly on a wall, including a corner, for the tower’s full price. Connected towers resist ordinary attacks like walls. A watchtower covers 26 m and deals 20 damage per second. A guard tower covers 16 m and deals 36. Both help nearby buildings upgrade and deter infiltration.
+
+Choose Defence → Gate, then click a straight wall to replace it or place a gate across any road on your land, including an entrance road. Use R to turn an isolated gate. A gate between two wall sections aligns with them. Open gates have a green signal. Click one or use the Town ledger to close it. An occupied passage clears foot traffic, but a hero must first move aside. Four stone reinforces a wall, tower or gate against siege damage.
 
 Villagers, soldiers and heroes take up space. Mounted heroes and siege engines need extra room. Troops use open gates and gaps, or batter shut gates. A group lands at most one ordinary hit every two seconds on a gate. From full health it holds for about 32 seconds after the first hit, or 66 seconds when reinforced, without repairs or siege damage. Only catapults and cannons can open new wall breaches in combat. Concentrating several engines on one tile has diminishing returns. Large raids can bring a catapult once the village has 120 people. Breaches in enemy districts persist in saves.
 
@@ -157,6 +178,7 @@ node --experimental-strip-types simulation.mjs
 node --experimental-strip-types frontline.mjs
 node --experimental-strip-types geography.mjs
 node expansion.mjs
+node ports.mjs
 node kingdoms.mjs
 node founding.mjs
 npm test
@@ -179,6 +201,6 @@ The reunion check runs four browser profiles, tests a reconnect during play and 
 
 ### Riverfall timing checks
 
-In the current solo growth test, Hawthorn reached 570 residents and 14 plots in 2 hours 7 minutes of simulation, with 27,254 gold before placing the 13,745-gold Kingdom. The test uses scripted construction and management. It does not time a conquest.
+In the current solo growth test, Hawthorn reached 570 residents and 14 plots in 2 hours 7 minutes 30 seconds of simulation, with 28,330 gold before placing the 13,745-gold Kingdom. The test uses scripted construction and management. It does not time a conquest.
 
 For the separate Solenne stress test, run `RESUPPLY=1 node siege-benchmark.mjs Solenne 180 1800`. The attacker receives troops, population, a treasury and supplies at the beginning. The clock starts with the march and includes replacements every 150 game seconds. Earlier Solenne runs used different maps and garrisons. Repeat the test after changing geography or troop rules before comparing times.
