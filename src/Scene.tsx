@@ -1,3 +1,4 @@
+import { Backdrop } from './Backdrop'
 import { shipId, modelOf } from './fleet'
 import { tower, directions } from './ramparts'
 import { radius as cityRadius } from './districts'
@@ -102,7 +103,7 @@ function Tile({ x, z, seed, cleared }: { x: number; z: number; seed: string; cle
   return <Object3 group={group} />
 }
 function Mobile() {
-  const samples = useRef({ frames: [] as number[], total: 0 })
+  const samples = useRef({ frames: [] as number[], total: 0, frame: -1 })
   const [near, far] = useMemo(() => [new FigureBatch(true), new FigureBatch(false)], [])
   useEffect(
     () => () => {
@@ -180,7 +181,7 @@ function Mobile() {
         }
         // Interpolate evenly between host steps instead of slowing to a stop
         // five times a second. Never extrapolate through a wall on a late packet.
-        if (w.frame !== a.frame) a.blend = 0.2 / s.speed
+        if (w.frame !== a.frame) a.blend = Math.min(0.2, (Math.max(1, w.frame - a.frame) * 0.2) / s.speed)
         const amount = a.blend > 0 ? Math.min(1, dt / a.blend) : 1
         a.blend = Math.max(0, a.blend - dt)
         a.ground = ground
@@ -218,8 +219,12 @@ function Mobile() {
         }
         if (guard && (u.role === 'Catapult' || u.role === 'Cannon')) {
           part(0, 0.38, 0, 1.1, 0.34, 1.5, '#814525')
-          for (const sign of [-1, 1])
-            for (const end of [-1, 1]) part(0.58 * sign, 0.34, end * 0.48, 0.22, 0.65, 0.65, '#392c27')
+          if (crowded && depth > 55 * 55) {
+            for (const end of [-1, 1]) part(0, 0.34, end * 0.48, 1.38, 0.65, 0.65, '#392c27')
+          } else {
+            for (const sign of [-1, 1])
+              for (const end of [-1, 1]) part(0.58 * sign, 0.34, end * 0.48, 0.22, 0.65, 0.65, '#392c27')
+          }
           if (u.role === 'Cannon') part(0, 0.8, 0.18, 0.51, 0.48, 1.88, '#3a4a50', -0.21)
           else {
             part(0, 1, 0, 0.19, 2.07, 0.19, '#ac7040', -0.6)
@@ -408,6 +413,7 @@ function Mobile() {
     far.upload()
     if (s.metrics) {
       const { frames } = samples.current
+      if (samples.current.frame < 0 || samples.current.frame > w.frame) samples.current.frame = w.frame
       frames.push(dt * 1000)
       const total = (samples.current.total += dt * 1000)
       if (total >= 1000) {
@@ -418,12 +424,15 @@ function Mobile() {
             ((frames.length * 1000) / total).toFixed(1) + ' FPS',
             p95.toFixed(1) + ' ms p95',
             present.size + ' figures in view',
+            (((w.frame - samples.current.frame) * 200) / total).toFixed(1) + '× actual',
             s.guest ? 'Guest' : s.stepMs.toFixed(1) + ' ms per simulation step',
           ].join(' · ')
+        samples.current.frame = w.frame
         frames.length = 0
         samples.current.total = 0
       }
-    } else if (samples.current.total) {
+    } else if (samples.current.frame >= 0) {
+      samples.current.frame = -1
       samples.current.frames.length = 0
       samples.current.total = 0
     }
@@ -1001,7 +1010,7 @@ function Play() {
             f.id,
             f.status,
             f.mustered,
-            f.breaches,
+            Object.keys(f.breaches ?? {}).filter((k) => !f.breaches![k]),
             f.crown?.rank,
             f.crown?.plots,
             Math.floor(f.court.pop / ((f.crown?.rank ?? 0) >= 2 ? 100 : 9)),
@@ -1180,9 +1189,11 @@ function Play() {
     <>
       <color attach="background" args={['#c3dce3']} />
       <fog attach="fog" args={['#c3dce3', s.hero ? 32 : 67, s.hero ? 100 : 157]} />
-      <hemisphereLight args={['#fff7eb', '#a69fa9', 1.95]} />
+      <Backdrop landscape={structure} clearing={clearing} />
+      <hemisphereLight layers-mask={3} args={['#fff7eb', '#a69fa9', 1.95]} />
       <primitive object={target} />
       <directionalLight
+        layers-mask={3}
         target={target}
         ref={sun}
         shadow-camera-near={1}
@@ -1199,7 +1210,7 @@ function Play() {
         shadow-camera-right={40}
         shadow-bias={-0.0004}
       />
-      <pointLight position={[v.x, 3, v.z + 3]} intensity={28} color="#ff8822" distance={8} />
+      <pointLight layers-mask={3} position={[v.x, 3, v.z + 3]} intensity={28} color="#ff8822" distance={8} />
       {tiles}
       <Object3 group={structure} />
       <Mobile />

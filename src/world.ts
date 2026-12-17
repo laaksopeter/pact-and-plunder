@@ -1,3 +1,4 @@
+import { Ground } from './ground.ts'
 import { Formation, cell } from './spatial.ts'
 import { commission, shipOrder, sail, type Ship } from './fleet.ts'
 import { type Warning, approach, bearing, recordRaid, respond } from './raids.ts'
@@ -524,12 +525,14 @@ export function realm(seed: string, labels: string[], starts: Point[] = []): Wor
 }
 function recruit(w: World, i: number, role: Troop = 'Guard') {
   const v = w.v[i],
-    { x, z } = spawnAt(
+    spot = spawnAt(
       w,
       { x: v.x - 2 - (w.units.filter((u) => u.owner === i).length % 5), z: v.z + 5 },
       role,
-      (a, p, r) => !obstacle(w, p, r),
+      (a, p, r) => !obstacle(w, p, r) && index(w).crossing(v, p),
     )
+  if (!spot) return false
+  const { x, z } = spot
   w.units.push({
     id: ++w.uid,
     role,
@@ -541,6 +544,7 @@ function recruit(w: World, i: number, role: Troop = 'Guard') {
     target: { x, z },
     enemy: -1,
   })
+  return true
 }
 export function income(w: World, i: number) {
   let gold = 3,
@@ -700,6 +704,7 @@ function trigger(w: World, i: number, kind: EventKind, p: Point = w.v[i], attack
       origin,
       requested,
       (p) =>
+        index(w).land(p.x, p.z) &&
         !obstacle(w, p, 0.6) &&
         !nearbyForts(w, p).some((f) => f.status === 'Active' && distance(f, p) < 5) &&
         !w.units.some((u) => distance(u, p) < 1.2),
@@ -876,6 +881,7 @@ export function act(w: World, i: number, c: Command) {
           Object.values(w.forts).some((t) => t.status === 'Annexed' && t.owner === i && distance(t, p) < 1))
       ) {
         const dest = spawnAt(w, { x: p.x, z: p.z + 8 }, undefined, (a, p, r) => !obstacle(w, p, r))
+        if (!dest) return
         h.x = dest.x
         h.z = dest.z
       }
@@ -953,7 +959,7 @@ export function act(w: World, i: number, c: Command) {
               const sign = t[axis] < b[axis] ? -1 : 1
               for (const side of [sign, -sign]) {
                 const q = { x: t.x, z: t.z, [axis]: b[axis] + side * 0.74 }
-                if (obstacle(w, q, 0.22)) continue
+                if (obstacle(w, q, 0.22) || !index(w).crossing(t, q)) continue
                 t[axis] = q[axis]
                 paths.delete(t)
                 break
@@ -1071,8 +1077,8 @@ export function act(w: World, i: number, c: Command) {
       if (w.units.filter((u) => u.owner === i).length >= cap)
         return notify(w, 'Company full · build barracks', '')
       if (v.gold >= cost) {
+        if (!recruit(w, i, role)) return notify(w, 'Clear space for recruits near your keep', '')
         if (v.stock.arms) v.stock.arms--
-        recruit(w, i, role)
         v.gold -= cost
         notify(w, role + ' recruited')
       }
@@ -1090,6 +1096,8 @@ export function act(w: World, i: number, c: Command) {
       break
     case 'march':
       {
+        const ground = index(w)
+        if (!ground.land(p.x, p.z)) return notify(w, 'Choose dry land or a working bridge', '')
         const dest = Object.values(w.forts).find((f) => f.status === 'Active' && distance(f, p) < 0.5)
         if (dest && !known(w, i, dest)) return notify(w, 'Scout the court before marching', '')
         if (dest && !w.units.some((u) => u.owner === i))
@@ -1106,6 +1114,7 @@ export function act(w: World, i: number, c: Command) {
             // away from the keep. Feed successive ranks toward the same objective.
             const row = Math.floor(rank / 5)
             u.target = { x: p.x + ((rank % 5) - 2) * 0.89, z: p.z + (dest ? row % 5 : row) * 0.87 }
+            if (!ground.land(u.target.x, u.target.z)) u.target = { x: p.x, z: p.z }
             rank++
           }
       }
@@ -1173,6 +1182,7 @@ export function act(w: World, i: number, c: Command) {
         notify(w, 'Fire extinguished', 'build')
       } else if (bridge) {
         bridge.hp = 100
+        invalidateRoutes(w)
         notify(w, 'Bridge repaired', 'build')
       } else if (h.carry.startsWith('Gold') && distance(v, h) < 5) {
         delete h.pursuit
@@ -1459,12 +1469,14 @@ function populate(w: World, i: number) {
     return
   }
   for (let j = count; j < target; j++) {
-    const { x, z } = spawnAt(
+    const spot = spawnAt(
       w,
       { x: v.x + 3 * ((j % 3) - 1), z: v.z + 3 },
       undefined,
-      (a, p, r) => !obstacle(w, p, r),
+      (a, p, r) => !obstacle(w, p, r) && index(w).crossing(v, p),
     )
+    if (!spot) break
+    const { x, z } = spot
     w.citizens.push({
       id: ++w.uid,
       x,
@@ -1563,15 +1575,19 @@ export function covers(b: Building, p: Point, r = 0.06) {
   )
 }
 // Only the containing plot can have a fort this close.
-const fortGrid = new WeakMap<World, { time: number; sites: Map<string, Fort[]> }>()
+const fortGrid = new WeakMap<World, { time: number; sites: Map<string | number, Fort[]> }>()
 function nearbyForts(w: World, p: Point) {
   let t = fortGrid.get(w)
   if (!t || t.time !== w.time) {
     t = { time: w.time, sites: new Map() }
-    if (!w.legacy) for (const f of Object.values(w.forts)) t.sites.set(lot(f), [f])
+    if (!w.legacy)
+      for (const f of Object.values(w.forts))
+        t.sites.set(cell(Math.round(f.x / SIZE), Math.round(f.z / SIZE)), [f])
     fortGrid.set(w, t)
   }
-  return w.legacy ? Object.values(w.forts) : t.sites.get(lot(p)) || []
+  return w.legacy
+    ? Object.values(w.forts)
+    : t.sites.get(cell(Math.round(p.x / SIZE), Math.round(p.z / SIZE))) || []
 }
 export function courtStores(f: Fort): Building[] {
   if (f.status !== 'Active') return []
@@ -1632,7 +1648,7 @@ export function cottages(f: Fort): Building[] {
 }
 const tiles = new WeakMap<
   World,
-  { list: Building[]; courts: World['forts']; count: number; map: MapGrid; epoch: number }
+  { list: Building[]; courts: World['forts']; count: number; map: Ground; epoch: number }
 >()
 function index(w: World) {
   let t = tiles.get(w)
@@ -1644,12 +1660,16 @@ function index(w: World) {
     t.epoch !== Math.floor(w.time / 30)
   ) {
     const sites = Object.values(w.forts).flatMap(cottages)
+    const seed = mapSeed(w)
     t = {
       list: w.buildings,
       courts: w.forts,
       count: w.buildings.length,
       epoch: Math.floor(w.time / 30),
-      map: new Map([...sites, ...w.buildings].map((b) => [cell(b.x, b.z), b])),
+      map: new Ground(
+        [...sites, ...w.buildings],
+        tidal(seed) ? geography(seed).height : (x, z) => terrain(seed, x, z),
+      ),
     }
     tiles.set(w, t)
   }
@@ -1665,8 +1685,7 @@ function blocked(b: Building, p: Point, r: number) {
   }
   return false
 }
-function obstacle(w: World, p: Point, r: number, from?: Point, a?: Point, b?: Point) {
-  const g = index(w)
+function obstacle(w: World, p: Point, r: number, from?: Point, a?: Point, b?: Point, g = index(w)) {
   for (let x = Math.ceil((p.x - 2.5) / 3) * 3; x <= p.x + 2.5; x += 3)
     for (let z = Math.ceil((p.z - 2.5) / 3) * 3; z <= p.z + 2.5; z += 3) {
       const t = g.get(cell(x, z))
@@ -1681,11 +1700,52 @@ function obstacle(w: World, p: Point, r: number, from?: Point, a?: Point, b?: Po
         return t
     }
 }
+// For long lines of fire, visit each possible obstruction once. Restrict the
+// original 32 cm samples to the stretch beside that building. Keep the same
+// first-hit order and the narrow openings beside gate posts and tower arms.
+function fireLine(grid: Ground, a: Point, b: Point, n: number) {
+  const dx = b.x - a.x,
+    dz = b.z - a.z
+  const alongX = Math.abs(dx) > Math.abs(dz)
+  const scale = n / (alongX ? dx : dz)
+  const pad = 2.5 * Math.abs(scale)
+  let first = n + 1,
+    hit: Building | undefined
+  const right = Math.max(a.x, b.x) + 2.5,
+    bottom = Math.max(a.z, b.z) + 2.5
+  const top = Math.ceil((Math.min(a.z, b.z) - 2.5) / 3) * 3
+  for (let x = Math.ceil((Math.min(a.x, b.x) - 2.5) / 3) * 3; x <= right; x += 3)
+    for (let z = top; z <= bottom; z += 3) {
+      const t = grid.get(cell(x, z))
+      if (
+        !t ||
+        t === a ||
+        t === b ||
+        t.kind === 'Moat' ||
+        t.kind === 'Canal' ||
+        (!solid(t) && t.kind !== 'Gate')
+      )
+        continue
+      const mid = (alongX ? x - a.x : z - a.z) * scale
+      const stop = Math.min(first - 1, Math.floor(mid + pad + 1e-8))
+      for (let j = Math.max(1, Math.ceil(mid - pad - 1e-8)); j <= stop; j++) {
+        const p = { x: a.x + (dx * j) / n, z: a.z + (dz * j) / n }
+        if (Math.abs(p.x - x) > 2.5 || Math.abs(p.z - z) > 2.5 || !blocked(t, p, 0.06)) continue
+        if (blocked(t, a, 0.06) && distance(t, p) >= distance(t, a)) continue
+        first = j
+        hit = t
+        break
+      }
+    }
+  return hit
+}
 function sweep(w: World, a: Point, b: Point, r: number) {
+  const g = index(w)
   const n = Math.max(1, Math.ceil(distance(a, b) / 0.32))
+  if (r === 0.06 && n > 12 && n <= 100) return fireLine(g, a, b, n)
   for (let j = 1; j <= n; j++) {
     const p = { x: a.x + ((b.x - a.x) * j) / n, z: a.z + ((b.z - a.z) * j) / n }
-    const hit = obstacle(w, p, r, a, a, b)
+    const hit = obstacle(w, p, r, a, a, b, g)
     if (hit) return hit
   }
 }
@@ -1842,16 +1902,17 @@ function projectiles(w: World, formation: Formation) {
   })
 }
 type Waypoint = Point & { g: number; score: number; parent?: Waypoint }
-type MapGrid = Map<number | string, Building>
 const routes = new WeakMap<World, number>()
 function invalidateRoutes(w: World) {
   routes.set(w, (routes.get(w) ?? 0) + 1)
 }
 const paths = new WeakMap<Point, { end: string; until: number; path: Point[] }>()
-// A bounded A* search prefers paved routes, with costly swimming or breaching as a last resort.
-function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number, budget?: { left: number }) {
+// A bounded A* search prefers paved routes. Weight long journeys toward
+// the destination so we spend the budget on progress, not a broad flood fill.
+function route(w: World, grid: Ground, from: Point, dest: Point, owner: number, budget?: { left: number }) {
   const start = { x: snap(from.x), z: snap(from.z), g: 0, score: 0 },
     goal = { x: snap(dest.x), z: snap(dest.z) }
+  const long = distance(start, goal) > 48
   const open: Waypoint[] = [start],
     best = new Map([[cell(start.x, start.z), 0]])
   let near: Waypoint = start
@@ -1863,10 +1924,14 @@ function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number,
     if (current.g > best.get(cell(current.x, current.z))!) continue
     if (distance(current, goal) < distance(near, goal)) near = current
     if (distance(current, goal) < 0.5) break
+    const currentHeight = grid.height(current.x, current.z)
     for (const [x, z] of adjacent) {
       const p = { x: current.x + x * 3, z: current.z + z * 3 },
         id = cell(p.x, p.z),
         b = grid.get(id)
+      if ((best.get(id) ?? Infinity) <= current.g + 0.72) continue
+      const height = grid.height(p.x, p.z)
+      if (!grid.passable(b, height)) continue
       // The centre of an unrelated keep is solid even when its street grid is empty.
       if (
         !b &&
@@ -1879,8 +1944,7 @@ function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number,
         )
       )
         continue
-      const height = level(w, p)
-      const slope = Math.abs(height - level(w, current))
+      const slope = Math.abs(height - currentHeight)
       const block = b && solid(b)
       if (
         block &&
@@ -1899,43 +1963,119 @@ function route(w: World, grid: MapGrid, from: Point, dest: Point, owner: number,
           ? 18 // March around cities on the way to a distant objective.
           : b?.hp && ['Road', 'Bridge', 'Drawbridge', 'Gate'].includes(b.kind)
             ? 0.72
-            : height < 0.1
-              ? 6
-              : 1 + Math.max(0, slope - 0.5)
+            : 1 + Math.max(0, slope - 0.5)
       const g = current.g + (distance(p, goal) < 1 ? 1 : cost)
       if (g >= (best.get(id) ?? Infinity)) continue
       best.set(id, g)
-      open.push({ ...p, g, score: g + distance(p, goal) * 0.32, parent: current })
+      open.push({
+        ...p,
+        g,
+        score:
+          g +
+          (long
+            ? (Math.abs(p.x - goal.x) + Math.abs(p.z - goal.z)) * 0.36 + distance(p, goal) * 0.07
+            : distance(p, goal) * 0.32),
+        parent: current,
+      })
     }
   }
   const out: Point[] = []
   for (let n: Waypoint | undefined = near; n?.parent; n = n.parent) out.unshift({ x: n.x, z: n.z })
   return out
 }
-// Units marching in formation often request exactly the same path in one
-// tick. Share the search, but let each fighter advance waypoints independently.
-const marches = new WeakMap<World, { frame: number; left: number; paths: Map<string, Point[]> }>()
-function march(w: World, grid: MapGrid, u: Point, goal: Point, owner: number, end: string) {
-  if (w.units.length < 80 || !('role' in u)) return route(w, grid, u, goal, owner)
+// Route toward a crossing before the formation piles up against the bank.
+// Search a short stretch ahead, even for orders thousands of metres away.
+// Only use a continuous span with a dry approach and exit.
+function detour(grid: Ground, from: Point, goal: Point) {
+  if (!grid.bridges.length) return
+  const d = distance(from, goal)
+  if (d < 6) return
+  let shore: Point | undefined
+  for (let k = 1; k < Math.min(96, d); k += 2) {
+    const x = snap(from.x + ((goal.x - from.x) * k) / d),
+      z = snap(from.z + ((goal.z - from.z) * k) / d)
+    if (!grid.passable(grid.get(cell(x, z)), grid.height(x, z))) {
+      shore = { x, z }
+      break
+    }
+  }
+  if (!shore) return
+  let best = Infinity,
+    crossing: Point | undefined
+  for (const b of grid.bridges) {
+    if (!grid.passable(b, 0)) continue
+    for (const axis of ['x', 'z'] as const) {
+      if (Math.abs(shore[axis] - b[axis]) > 18 || (b[axis] - from[axis]) * (goal[axis] - b[axis]) <= 0)
+        continue
+      const direction = Math.sign(goal[axis] - b[axis]) * 3
+      const entry = { x: b.x, z: b.z, [axis]: b[axis] - direction }
+      if (!grid.land(entry.x, entry.z) || grid.height(entry.x, entry.z) < 0.4) continue
+      const exit = { x: b.x, z: b.z }
+      for (let k = 0; k < grid.bridges.length; k++) {
+        exit[axis] += direction
+        if (!grid.land(exit.x, exit.z)) break
+        if (grid.height(exit.x, exit.z) < 0.4) continue
+        const cost = distance(from, entry) + distance(exit, goal) + distance(entry, exit)
+        if (cost < best) {
+          best = cost
+          crossing = exit
+        }
+        break
+      }
+    }
+  }
+  return crossing
+}
+function itinerary(w: World, grid: Ground, u: Point, goal: Point, owner: number, budget?: { left: number }) {
+  const crossing = detour(grid, u, goal)
+  // On clear ground the formation can fan out after crossing, rather than
+  // queuing behind a single column turning at the water's edge.
+  if (budget && !crossing && distance(u, goal) < 48) {
+    budget.left -= 8
+    if (grid.crossing(u, goal) && !sweep(w, u, goal, 0.25)) return []
+  }
+  const path = route(w, grid, u, crossing ?? goal, owner, budget)
+  if (crossing && path.length > 1 && distance(path.at(-1)!, crossing) < 0.1) {
+    const from = path.at(-2)!
+    const beyond = { x: crossing.x + (crossing.x - from.x) * 2, z: crossing.z + (crossing.z - from.z) * 2 }
+    if (grid.crossing(crossing, beyond) && !sweep(w, crossing, beyond, 0.25)) path.push(beyond)
+  }
+  return path
+}
+
+// Share short-lived routes across staggered orders. Cache the first few legs
+// as well so the next rank can join an existing path without a fresh search.
+type Marches = { frame: number; expires: number; left: number; paths: Map<string, Point[]> }
+const marches = new WeakMap<World, Marches>()
+function march(w: World, grid: Ground, u: Point, goal: Point, owner: number, end: string) {
+  if (w.units.length < 80 || !('role' in u)) return itinerary(w, grid, u, goal, owner)
   let group = marches.get(w)
-  if (!group || group.frame !== w.frame) {
-    group = { frame: w.frame, left: 12000, paths: new Map() }
+  if (!group || group.expires < w.frame) {
+    group = { frame: -1, expires: w.frame + 64, left: 0, paths: new Map() }
     marches.set(w, group)
   }
-  const id = owner + ':' + end + ':' + snap(u.x) + ',' + snap(u.z)
+  if (group.frame !== w.frame) {
+    group.frame = w.frame
+    group.left = 1600
+  }
+  const prefix = owner + ':' + end + ':'
+  const id = prefix + snap(u.x) + ',' + snap(u.z)
   let path = group.paths.get(id)
   if (!path) {
-    // Stagger mass orders across ticks. An uncached soldier can still take
-    // a collision-tested stride while waiting for its first path.
+    // While waiting for a search, only take a collision-tested, dry stride.
     if (group.left <= 0) return
-    path = route(w, grid, u, goal, owner, group)
+    path = itinerary(w, grid, u, goal, owner, group)
     group.paths.set(id, path)
+    for (let k = 0; k < Math.min(6, path.length - 1); k++) {
+      const leg = prefix + key(path[k])
+      if (!group.paths.has(leg)) group.paths.set(leg, path.slice(k + 1))
+    }
   }
   return path.slice()
 }
-function travel(w: World, grid: MapGrid, u: Point, goal: Point, speed: number, owner: number) {
+function travel(w: World, grid: Ground, u: Point, goal: Point, speed: number, owner: number) {
   let aim = goal
-  if (distance(u, goal) > 4 || !sight(w, u, goal)) {
+  if (distance(u, goal) > 4 || !grid.crossing(u, goal) || !sight(w, u, goal)) {
     let cache = paths.get(u)
     const end = key({ x: snap(goal.x), z: snap(goal.z) }) + '@' + (routes.get(w) ?? 0)
     if (!cache || cache.end !== end || cache.until < w.frame) {
@@ -1951,19 +2091,22 @@ function travel(w: World, grid: MapGrid, u: Point, goal: Point, speed: number, o
     // Advance once the next leg is clear, but never skip a solid corner.
     while (cache.path.length) {
       const d = distance(cache.path[0], u)
-      if (d < 0.53 || (d < 1.88 && cache.path[1] && !sweep(w, u, cache.path[1], 0.25))) cache.path.shift()
+      const exit = cache.path.length === 1 && d < 2 && distance(cache.path[0], goal) > 4
+      const next = cache.path[1]
+      if (d < 0.53 || exit || (d < 1.88 && next && grid.crossing(u, next) && !sweep(w, u, next, 0.25)))
+        cache.path.shift()
       else break
     }
     aim = cache.path[0] || goal
   }
   const d = distance(aim, u) || 1
   const under = grid.get(cell(snap(u.x), snap(u.z)))
-  const factor =
-    under?.hp && (under.kind === 'Bridge' || under.kind === 'Road') ? 1.23 : level(w, u) < 0.3 ? 0.37 : 1
+  const factor = under?.hp && (under.kind === 'Bridge' || under.kind === 'Road') ? 1.23 : 1
   const step = Math.min(d, (speed * factor) / 5)
   const dx = ((aim.x - u.x) * step) / d,
     dz = ((aim.z - u.z) * step) / d
   const p = { x: u.x + dx, z: u.z + dz }
+  const water = !grid.crossing(u, p)
   const block = sweep(w, u, p, 0.22)
   const fort = nearbyForts(w, p).find(
     (t) =>
@@ -1972,7 +2115,8 @@ function travel(w: World, grid: MapGrid, u: Point, goal: Point, speed: number, o
       Math.abs(p.z - t.z) < 3.54 &&
       distance(t, p) < distance(t, u),
   )
-  if (block || fort) {
+  if (water || block || fort) {
+    if (water && 'role' in u) (u as Unit).state = 'Needs bridge'
     const cache = paths.get(u)
     if (cache) cache.until = Math.min(cache.until, w.frame + 6)
     if (block && !block.scenery && hostile(w, owner, block.owner)) return block
@@ -1985,6 +2129,8 @@ function travel(w: World, grid: MapGrid, u: Point, goal: Point, speed: number, o
     for (const q of choices)
       if (
         distance(u, q) > 0.025 &&
+        grid.crossing(u, q) &&
+        (!water || distance(q, aim) < distance(u, aim)) &&
         !sweep(w, u, q, 0.22) &&
         (!fort || Math.abs(q.x - fort.x) >= 3.54 || Math.abs(q.z - fort.z) >= 3.54)
       ) {
@@ -1998,7 +2144,7 @@ function travel(w: World, grid: MapGrid, u: Point, goal: Point, speed: number, o
   u.z = p.z
   if ('role' in u) (u as Unit).facing = Math.atan2(dx, dz)
 }
-function civilianLife(w: World, grid: MapGrid, c: Citizen, formation: Formation) {
+function civilianLife(w: World, grid: Ground, c: Citizen, formation: Formation) {
   const v = w.v[c.owner]
   if (c.wait > 0) {
     c.wait--
@@ -2079,6 +2225,7 @@ function reinforcements(w: World) {
     for (let n = deployed; n < Math.min(18, defenders(f)); n++) {
       const x = f.x + Math.cos(n * 2) * 5,
         z = f.z + Math.sin(n * 2) * 5
+      if (!index(w).land(x, z)) continue
       w.units.push({
         id: ++w.uid,
         post: f.id,
@@ -2109,6 +2256,46 @@ function standing(w: World, around: Point[]) {
 export function heroMotion(w: World, i: number, p: Point) {
   return walkHero(w, i, p, standing(w, [w.v[i].hero]), (a, b) => !sweep(w, a, b, 0.28))
 }
+// Remember which bank a traveller came from if a flood takes out a bridge.
+// Older saves may contain soldiers already swimming. Bring them ashore on
+// the homeward side before indexing the crowd, never along their attack vector.
+const bank = new WeakMap<Point, Point>()
+function checkFooting(w: World, grid: Ground, t: Unit | Citizen) {
+  if (grid.land(t.x, t.z)) {
+    const b = grid.get(cell(snap(t.x), snap(t.z)))
+    if (b?.kind !== 'Bridge' && b?.kind !== 'Drawbridge') {
+      let here = bank.get(t)
+      if (!here) {
+        here = { x: t.x, z: t.z }
+        bank.set(t, here)
+      }
+      here.x = t.x
+      here.z = t.z
+    }
+    return
+  }
+  const last = bank.get(t)
+  const home = w.v[t.owner] ?? ('post' in t && t.post ? w.forts[t.post] : undefined)
+  let dry = last && grid.land(last.x, last.z) ? last : undefined
+  if (!dry) {
+    const heading = home ? Math.atan2(home.z - t.z, home.x - t.x) : 0
+    for (let r = 1; r <= 36 && !dry; r++)
+      for (let i = 0; i < 16; i++) {
+        const a = heading + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / 8
+        const p = { x: t.x + r * Math.cos(a), z: t.z + r * Math.sin(a) }
+        if (grid.land(p.x, p.z) && !obstacle(w, p, 0.34)) {
+          dry = p
+          break
+        }
+      }
+    if (!dry && home) dry = { x: home.x, z: home.z + 5 }
+  }
+  if (dry) {
+    t.x = dry.x
+    t.z = dry.z
+    paths.delete(t)
+  } else if ('hp' in t) t.hp = 0
+}
 function motion(w: World, second: boolean) {
   const grid = index(w)
   if (second) reinforcements(w)
@@ -2117,12 +2304,15 @@ function motion(w: World, second: boolean) {
     h.energy = Math.min(100, (h.energy ?? 100) + (h.block ? 0 : 2))
     if ((h.energy ?? 0) < 8) h.block = false
   }
+  for (const t of w.units) checkFooting(w, grid, t)
+  for (const t of w.citizens) checkFooting(w, grid, t)
   const formation = new Formation(w.units)
   projectiles(w, formation)
   const resolveCrowd = crowd(
     w,
     standing(w, [...w.units, ...w.citizens]),
     (a, b, r) =>
+      grid.crossing(a, b) &&
       !sweep(w, a, b, Math.min(r, 0.34)) &&
       !nearbyForts(w, b).some(
         (t) =>
@@ -2185,7 +2375,12 @@ function motion(w: World, second: boolean) {
       b.hp = Math.max(0, b.hp - (siege ? spec.power : 13))
       u.cooldown = w.frame + 5
     }
-    if (siege && u.order !== 'Withdraw' && (u.order === 'March' || !friendly || enemy)) {
+    if (
+      siege &&
+      grid.inSiegeRange(u) &&
+      u.order !== 'Withdraw' &&
+      (u.order === 'March' || !friendly || enemy)
+    ) {
       const goal = enemy ?? victim?.hero ?? u.target
       const d = distance(u, goal) || 1
       const scale = Math.min(1, spec.range / d)

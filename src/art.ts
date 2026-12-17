@@ -136,6 +136,7 @@ export class Batch {
           mesh.setMatrixAt(i, m)
           mesh.setColorAt(i, c)
         })
+        if (sector && key !== 'water') mesh.layers.set(1)
         mesh.castShadow = !!sector && key !== 'shadow' && key !== 'lit' && key !== 'water'
         mesh.receiveShadow = key !== 'shadow' && key !== 'lit'
         group.add(mesh)
@@ -648,6 +649,7 @@ export function landscape(seed: string, i: number, j: number, cleared: string) {
   const group = b.group(24)
   const ground = new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, flatShading: true }))
   ground.receiveShadow = true
+  ground.layers.set(1)
   group.add(ground)
   if (sea.length) group.add(seaMesh(sea, depths))
   return group

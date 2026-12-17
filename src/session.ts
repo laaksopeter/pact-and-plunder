@@ -1,3 +1,4 @@
+import { GameClock } from './gameClock'
 import { animate, replicate, enableDeltas, legacy, applyChanges, unpack } from './replication'
 import { Battle } from './battle'
 import { score, theme } from './music'
@@ -183,6 +184,11 @@ export function center(p: Point) {
   update()
 }
 export const canAccelerate = () => !s.guest && !s.hero && !peers.length
+export function cycleSpeed() {
+  battle.interruptFastForward()
+  s.speed = s.speed === 1 ? 3 : s.speed === 3 ? 10 : 1
+  update()
+}
 export function resetView() {
   s.speed = 1
   s.hero = false
@@ -194,6 +200,7 @@ export function resetView() {
   center(s.w.v[s.seat] || s.w.v[0])
 }
 export function pause() {
+  battle.interruptFastForward()
   if (s.hero) cmd('guard', { j: 0 })
   s.anchor = null
   s.pause = !s.pause
@@ -202,6 +209,7 @@ export function pause() {
   update()
 }
 export function toggleHero() {
+  battle.interruptFastForward()
   if (s.hero) cmd('guard', { j: 0 })
   s.cursor = s.anchor = null
   s.hero = !s.hero
@@ -414,6 +422,7 @@ function welcome(c: Wire, epoch: number) {
       if (data.deltas === 1) enableDeltas(c)
       identities.set(c, hash)
       peers.push(c)
+      battle.interruptFastForward()
       s.speed = 1
       const index = s.w.v.findIndex((_, i) => s.w.party!.seats[i] === hash)
       if (index >= 0) claim(c.peer, index, hash)
@@ -682,37 +691,40 @@ export async function copyRoom() {
 setInterval(() => {
   if (!s.guest && dirty && peers.length) broadcast()
 }, 150)
-let simulatedAt = performance.now()
+const clock = new GameClock()
 setInterval(() => {
   const now = performance.now()
-  if (s.screen !== 'game' || s.guest || (s.pause && !peers.length)) {
-    simulatedAt = now
+  if (s.screen !== 'game' || s.guest || (s.pause && !peers.length) || (document.hidden && s.speed === 10)) {
+    battle.interruptFastForward()
+    clock.due(now, s.w.frame, 0)
     return
   }
-  // Catch up after slow frames, with a ceiling after sleeping or minimizing.
-  const count = Math.floor((now - simulatedAt) / 200)
-  if (count < 1 || battle.busy) return
-  simulatedAt += count * 200
-  const seq = s.w.seq,
-    second = s.w.time
-  // Keep multiplayer and first-person physics on normal time.
   if (peers.length || s.hero) s.speed = 1
-  const world = s.w,
+  const count = clock.due(now, s.w.frame, s.speed)
+  if (!count || battle.busy) return
+  const world = s.w
+  let seq = world.seq,
+    second = world.time,
     frame = world.frame
-  battle.advance(world, Math.min(count, 10) * s.speed, s.speed > 1, (warning, elapsed, orders) => {
+  battle.advance(world, count, s.speed, (warning, elapsed, orders) => {
     if (world !== s.w) return
     s.stepMs = elapsed / Math.max(1, world.frame - frame)
+    const changed = world.seq !== seq,
+      previous = second
+    seq = world.seq
+    second = world.time
+    frame = world.frame
     if (warning) s.speed = 1
-    if (orders || s.w.seq !== seq) dirty = true
-    if (s.w.time !== second) {
-      if (s.w.seq !== seq) sound(s.w.sound)
+    if (orders || changed) dirty = true
+    if (s.w.time !== previous) {
+      if (changed) sound(s.w.sound)
       if (s.w.events.some((e) => e.kind === 'Wildfire')) sound('fire')
-      if (Math.floor(s.w.time / 10) > Math.floor(second / 10)) void save(true)
+      if (Math.floor(s.w.time / 10) > Math.floor(previous / 10)) void save(true)
       broadcast()
       update()
     } else {
-      if (s.w.seq !== seq || orders) {
-        if (s.w.seq !== seq) sound(s.w.sound)
+      if (changed || orders) {
+        if (changed) sound(s.w.sound)
         update()
       }
       if (dirty && peers.length) {
@@ -731,9 +743,10 @@ setInterval(() => {
           })
     }
   })
-}, 40)
+}, 16)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && s.screen === 'game') {
+    battle.interruptFastForward()
     battle.flush()
     void save(true)
   }

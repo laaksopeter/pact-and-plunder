@@ -151,6 +151,8 @@ In Diplomacy both players must agree to a pact. Either ally can arrange a recurr
 
 ## Warfare
 
+Armies, raiders and villagers need dry land. A river crossing needs a complete span of intact bridges. Lower drawbridges for traffic over moats. Canals and open sea block land units. If Militia shows **Needs bridge**, look for a gap or damage along the route. Repair a damaged span or build a crossing on land you own, then redirect your troops if needed. A narrow bridge limits how fast a large army can cross. Choose a rally point with open space beyond the bridge.
+
 You have eight base garrison places. Population also limits recruitment to one soldier per five people, with a minimum cap of four. In Defence build a barracks to add six places per tier. Select it to upgrade with gold and stone. The three tiers unlock pikemen, catapults and cannons in Militia. Existing armies survive loading a previous save. If over capacity, expand before recruiting. Your guards patrol until ordered to move. Archers fight at range. Wounded troops withdraw and heal near your keep. Walls and buildings intercept projectiles. Use gates for friendly traffic. Marching on a neutral court declares war. End an alliance by declaring hostility before attacking an allied court. Hold right click to guard in hero view and release to restore stamina. Put down buckets with E and deliver chests before attacking.
 
 Defeat a frontier garrison and choose its fate to unlock construction in that territory. Razing clears the entire site. Annexing preserves a tributary, transfers the court's remaining plots and grants a road connection at the fort. Razing releases its other plots. To invade another village, select the rival plot on the atlas, declare hostility and lay siege. Defeat soldiers on the plot, destroy the keep if present, and hold the center with troops for ten seconds. The conqueror takes the land and remaining buildings. A displaced ruler receives a fresh keep elsewhere. An accepted peace alliance ends the siege.
@@ -159,7 +161,7 @@ Use Diplomacy to arrange aid or declare a feud. Heroes can travel to an allied v
 
 ## Checking performance
 
-Press **F8** to see your local frame rate, the 95th percentile frame time and the number of moving figures in view. At 60 FPS each frame has about 16.7 ms. The host also sees the last simulation cost per step. A normal-speed campaign advances five steps a second, giving the host 200 ms per step. These measurements help distinguish slow drawing from a slow simulation.
+Press **F8** to see your local frame rate, the 95th percentile frame time and the number of moving figures in view. At 60 FPS each frame has about 16.7 ms. The host also sees the last simulation cost per step. A normal-speed campaign advances five steps a second, giving the host 200 ms per step. The **actual** multiplier shows how fast the campaign clock advanced in the last sample. At 10× you need 50 steps a second, about 20 ms per step. Large solo battles can keep running between display frames. The clock slows if the simulation falls behind, and 10× pauses while the tab is hidden. New raid warnings still return you to normal speed.
 
 Large armies use a background simulation worker when supported. Fighter models simplify in the distance and use extra drawing batches as the army grows. Mass march orders share routes and spread long searches across several steps. Large online rooms compress updates automatically. Guests running older builds can still join, but everyone should refresh for the bandwidth savings.
 
@@ -187,6 +189,7 @@ node --experimental-strip-types geography.mjs
 node expansion.mjs
 node ports.mjs
 node battle-load.mjs
+node artillery.mjs
 node kingdoms.mjs
 node founding.mjs
 npm test
@@ -201,7 +204,7 @@ node reunion.mjs
 RESUPPLY=1 node siege-benchmark.mjs Dawnmere 140 1800
 ```
 
-The battle load check uses four armies of 500, four kingdom plans and a Riverfall campaign. It reports simulation times for a field battle, an imperial siege and a long march. It also checks targeting, instance capacity, guest recovery after skipped updates and the precision of synchronized troops. Run it with Node 24. Use F8 in a browser to measure actual rendering.
+The artillery check recruits 500 cannons, times a march and a siege, and checks bridges, sea crossings and the accelerated clock. Run `FULL_CROSSING=1 node artillery.mjs` to send the whole column over the river. The battle load check uses four armies of 500, four kingdom plans and a Riverfall campaign. It reports simulation times for a field battle, an imperial siege and a long march. It also checks targeting, instance capacity, guest recovery after skipped updates and the precision of synchronized troops. Run it with Node 24. Use F8 in a browser to measure actual rendering.
 
 The opening balance check tests the first six minutes in 12 seeded four-village realms without player intervention. The accelerated campaign uses the host simulation and four scripted rulers for 3,600 seconds. Set `SECONDS_TO_TEST=7200` for a two-hour run. It writes campaign-results.json and campaign-save.json. The multiplayer test opens the resulting mature save with four independent Chromium sessions in one room. It checks guest controls and synchronization and records browser-results.json. Both four-client scripts use the published game by default.
 

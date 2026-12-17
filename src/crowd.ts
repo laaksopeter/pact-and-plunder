@@ -33,9 +33,9 @@ function slide(body: Body, goal: Point, near: Body[], free: Space, steer: boolea
       if (d2 >= min * min) continue
       contact = true
       const d = Math.sqrt(d2)
-      const angle = d > 0.0001 ? Math.atan2(z, x) : (body.id ?? 1) * 2.4
-      const nx = Math.cos(angle),
-        nz = Math.sin(angle)
+      const angle = (body.id ?? 1) * 2.4
+      const nx = d > 0.0001 ? x / d : Math.cos(angle),
+        nz = d > 0.0001 ? z / d : Math.sin(angle)
       // Keep to the right on a head-on approach instead of pushing through.
       const side = steer && -(dx * nx + dz * nz) > 0.8 * Math.hypot(dx, dz) ? 0.12 : 0
       p.x = t.x + nx * min + nz * side
@@ -69,14 +69,30 @@ export function walkHero(w: World, i: number, goal: Point, extras: Point[], free
 export function spawnAt(w: World, center: Point, role: string | undefined, free: Space) {
   const r = radius({ ...center, role })
   const near: Body[] = [...w.citizens, ...w.units, ...w.v.map((v) => v.hero)]
-  for (let k = 0; k < 500; k++) {
-    const a = k * 2.39996,
-      d = Math.sqrt(k) * 0.82
-    const p = { x: center.x + d * Math.cos(a), z: center.z + d * Math.sin(a) }
-    if (free(p, p, r) && near.every((t) => (t.x - p.x) ** 2 + (t.z - p.z) ** 2 >= (r + radius(t)) ** 2))
-      return p
+  const bins = new Map<number, Body[]>()
+  for (const t of near) {
+    const id = cell(Math.floor(t.x / 2), Math.floor(t.z / 2))
+    const bin = bins.get(id)
+    if (bin) bin.push(t)
+    else bins.set(id, [t])
   }
-  return center
+  // Expand with the company. The old fixed spiral eventually placed every
+  // artillery recruit on top of the same fighter at the centre.
+  candidates: for (let k = 0; k < Math.max(500, near.length * 5); k++) {
+    const a = k * 2.39996,
+      d = Math.sqrt(k) * Math.max(0.82, r * 1.25)
+    const p = { x: center.x + d * Math.cos(a), z: center.z + d * Math.sin(a) }
+    const x = Math.floor(p.x / 2),
+      z = Math.floor(p.z / 2)
+    for (let i = x - 1; i <= x + 1; i++)
+      for (let j = z - 1; j <= z + 1; j++) {
+        const bin = bins.get(cell(i, j))
+        if (bin)
+          for (const t of bin)
+            if ((t.x - p.x) ** 2 + (t.z - p.z) ** 2 < (r + radius(t)) ** 2) continue candidates
+      }
+    if (free(center, p, r)) return p
+  }
 }
 
 // Capture one simulation step, then resolve the intended movements in a spatial grid.
@@ -133,9 +149,9 @@ export function crowd(w: World, extras: Point[], free: Space) {
             d2 = x * x + z * z
           if (d2 >= (min - 0.002) ** 2) continue
           const d = Math.sqrt(d2)
-          const a = d < 0.001 ? (t.id ?? 1) * 2.4 : Math.atan2(z, x)
-          const dx = Math.cos(a) * (min - d + 0.003),
-            dz = Math.sin(a) * (min - d + 0.003)
+          const a = (t.id ?? 1) * 2.4
+          const dx = (d < 0.001 ? Math.cos(a) : x / d) * (min - d + 0.003),
+            dz = (d < 0.001 ? Math.sin(a) : z / d) * (min - d + 0.003)
           const shift = (u: Body, k: number) => {
             const p = { x: u.x + dx * k, z: u.z + dz * k }
             if (!free(u, p, radius(u))) return false

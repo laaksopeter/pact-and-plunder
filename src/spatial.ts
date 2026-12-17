@@ -13,6 +13,7 @@ const bucket = (u: Point) => cell(Math.floor(u.x / size), Math.floor(u.z / size)
 // so tied targets and the first body struck are independent of grid boundaries.
 export class Formation {
   private bins = new Map<number | string, { list: number[]; mask: number }>()
+  private owners = 0
   private xs: Float64Array
   private zs: Float64Array
   private units: Unit[]
@@ -26,6 +27,7 @@ export class Formation {
   private insert(key: number | string, index: number) {
     const bin = this.bins.get(key),
       mask = 1 << (this.units[index].owner + 1)
+    this.owners |= mask
     if (bin) {
       bin.list.push(index)
       bin.mask |= mask
@@ -33,6 +35,7 @@ export class Formation {
   }
 
   rebuild() {
+    this.owners = 0
     this.bins.clear()
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i]
@@ -54,6 +57,7 @@ export class Formation {
   }
 
   find(p: Point, radius: number, accept: (u: Unit) => boolean, first = false, inclusive = false, mask = -1) {
+    if (!(this.owners & mask)) return
     let best = radius * radius,
       index = this.units.length
     const px = p.x,

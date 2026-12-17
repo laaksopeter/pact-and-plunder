@@ -80,6 +80,7 @@ import {
   update,
   toast,
   canAccelerate,
+  cycleSpeed,
   unlock,
   sound,
   host,
@@ -850,7 +851,8 @@ function Contents() {
           </small>
           <p>
             {v.stock.arms} arms · each saves 15 gold on recruitment. Patrol defends your village. March orders
-            the company to a destination. Wounded soldiers withdraw for treatment.
+            the company to a destination. Troops need intact bridges over water and lowered drawbridges over
+            moats. Wounded soldiers withdraw for treatment.
           </p>
           <Muster />
           <button className="wide" onClick={() => cmd('patrol')}>
@@ -1216,13 +1218,7 @@ function HUD() {
             </button>
           )}
           {canAccelerate() && (
-            <button
-              title="Game speed"
-              onClick={() => {
-                s.speed = s.speed === 1 ? 3 : s.speed === 3 ? 10 : 1
-                update()
-              }}
-            >
+            <button title="Game speed" onClick={cycleSpeed}>
               {s.speed}×
             </button>
           )}
